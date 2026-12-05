@@ -9,6 +9,17 @@ readme = "README.md"
 keywords = ["audio", "meeting", "transcription", "whisper", "recorder"]
 categories = ["command-line-utilities", "multimedia::audio"]
 rust-version = "1.89"
+# Ship only what building and using the crate needs. scripts/ stays because the
+# macOS .app bundle (scripts/bundle.sh) is not optional there; docs/, CI config,
+# CLAUDE.md and the justfile are repo-only.
+include = [
+    "src/**",
+    "scripts/**",
+    "Cargo.toml",
+    "Cargo.lock",
+    "README.md",
+    "LICENSE",
+]
 
 [dependencies]
 anyhow = "1.0.104"

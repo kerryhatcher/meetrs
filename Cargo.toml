@@ -2,7 +2,7 @@
 name = "meetrs"
 version = "0.3.0"
 edition = "2024"
-license = "MIT"
+license = "MIT OR Apache-2.0"
 description = "Terminal meeting recorder: captures mic + system audio, chunked on natural pauses"
 repository = "https://github.com/kerryhatcher/meetrs"
 readme = "README.md"
@@ -18,7 +18,8 @@ include = [
     "Cargo.toml",
     "Cargo.lock",
     "README.md",
-    "LICENSE",
+    "LICENSE-MIT",
+    "LICENSE-APACHE",
 ]
 
 [dependencies]

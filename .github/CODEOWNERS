@@ -1,0 +1,20 @@
+# Changes to these paths need review from the owner. Enforced by the main
+# branch ruleset ("Require review from Code Owners"); see docs/releasing.md.
+
+# CI, release and supply-chain policy
+/.github/                  @kerryhatcher
+/deny.toml                 @kerryhatcher
+/supply-chain/             @kerryhatcher
+/release-plz.toml          @kerryhatcher
+/dist-workspace.toml       @kerryhatcher
+/.cargo/                   @kerryhatcher
+/rust-toolchain.toml       @kerryhatcher
+/SECURITY.md               @kerryhatcher
+
+# unsafe FFI, credentials and signing
+/src/capture/macos.rs      @kerryhatcher
+/src/tcc.rs                @kerryhatcher
+/src/lock.rs               @kerryhatcher
+/src/r2.rs                 @kerryhatcher
+/scripts/sign.sh           @kerryhatcher
+/scripts/signing-cert.sh   @kerryhatcher

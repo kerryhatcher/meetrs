@@ -60,7 +60,7 @@ These live in GitHub and crates.io settings, not in the repository.
 5. **Merge settings.** Allow squash merges only, with the pull request title
    as the commit title and a blank body. `pr-title.yml` checks the title.
 6. **Rulesets.**
-   - `main`: require a pull request with one review, require the
+   - `main`: require a pull request with one review and Code Owner review, require the
      `ci-success` and `pr-title` checks plus the `security` jobs, block force
      pushes and deletion.
    - Tags `v*`: restrict creation, update and deletion to the release GitHub

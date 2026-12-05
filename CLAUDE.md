@@ -1,5 +1,7 @@
 # meetrs
 
+@AGENTS.md
+
 ## Git
 
 **Commit often.** Small, self-contained commits over one big one at the end. Each commit

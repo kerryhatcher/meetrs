@@ -1,0 +1,100 @@
+name: release-plz
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Setup (once): docs/releasing.md. In short, a GitHub App whose client ID is the
+# RELEASE_APP_CLIENT_ID variable and whose key is the RELEASE_APP_PRIVATE_KEY
+# secret, a protected `release` environment, and crates.io Trusted Publishing
+# for this workflow file and that environment.
+jobs:
+  # Open or update the release pull request after each merge to main.
+  # Pull requests from the default GITHUB_TOKEN do not start CI, so this job
+  # needs the GitHub App, and stays off until RELEASE_APP_CLIENT_ID exists.
+  release-pr:
+    name: release-pr
+    if: ${{ vars.RELEASE_APP_CLIENT_ID != '' && !startsWith(github.event.head_commit.message, 'chore(release):') }}
+    # Update one release pull request at a time.
+    concurrency:
+      group: release-plz-${{ github.ref }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app-token
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      # Runs can finish out of order. Only the run for the newest main commit
+      # updates the release pull request.
+      - name: Check this run is for the latest main commit
+        id: fresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_SHA: ${{ github.sha }}
+        run: |
+          head=$(gh api "repos/$REPO/commits/main" --jq .sha)
+          if [ "$head" = "$RUN_SHA" ]; then latest=true; else latest=false; fi
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+      - name: Update the release pull request
+        if: steps.fresh.outputs.latest == 'true'
+        uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
+        with:
+          command: release-pr
+        env:
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+
+  # After a release pull request merges, publish to crates.io with OIDC, push
+  # the v* tag and create a draft GitHub release. The tag starts release.yml
+  # (dist), which uploads the binaries and SBOM and publishes the draft.
+  release:
+    name: release
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+      id-token: write # crates.io Trusted Publishing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # cargo publish builds the crate, which needs the Linux build dependencies.
+      - name: system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake clang libclang-dev libpipewire-0.3-dev pkg-config
+      - run: rustup toolchain install
+      # A tag pushed with the default GITHUB_TOKEN does not start release.yml,
+      # so publishing the binaries needs the App token.
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app-token
+        if: ${{ vars.RELEASE_APP_CLIENT_ID != '' }}
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: read
+      - name: Publish, tag and draft the release
+        uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
+        with:
+          command: release
+        env:
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          # No CARGO_REGISTRY_TOKEN: release-plz uses Trusted Publishing (OIDC).

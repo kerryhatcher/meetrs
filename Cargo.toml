@@ -8,7 +8,7 @@ repository = "https://github.com/kerryhatcher/meetrs"
 readme = "README.md"
 keywords = ["audio", "meeting", "transcription", "whisper", "recorder"]
 categories = ["command-line-utilities", "multimedia::audio"]
-rust-version = "1.89"
+rust-version = "1.98"
 # Ship only what building and using the crate needs. scripts/ stays because the
 # macOS .app bundle (scripts/bundle.sh) is not optional there; docs/, CI config,
 # CLAUDE.md and the justfile are repo-only.
@@ -136,8 +136,8 @@ undocumented_unsafe_blocks = "deny"
 # counts, all far below 2^52 (f64) and display-only where f32 is used.
 cast_precision_loss = "allow"
 
-[lints.cargo]
-unused_dependencies = "warn"
+# [lints.cargo] unused_dependencies needs Cargo 1.100; add it when the MSRV
+# reaches 1.100 (older Cargo reports it as an unused manifest key).
 
 [dev-dependencies]
 assert_cmd = "2.2.2"

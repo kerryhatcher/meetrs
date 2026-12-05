@@ -75,7 +75,7 @@ pub fn silence_threshold() -> f32 {
 /// This much time with no speech on either leg ends the session; the next
 /// speech starts a new one. Measured on the wall clock, so a laptop that slept
 /// through the gap counts too.
-pub const IDLE_ROLLOVER: Duration = Duration::from_secs(30 * 60);
+pub const IDLE_ROLLOVER: Duration = Duration::from_mins(30);
 
 /// A chunk shorter than this is discarded rather than written — a stray cough
 /// between two long pauses isn't worth a file.

@@ -28,7 +28,7 @@ const REGION: &str = "auto";
 
 /// A single PUT of a whole chunk. Generous, because a slow uplink on a long
 /// session's final file should not be cut off mid-transfer.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const REQUEST_TIMEOUT: Duration = Duration::from_mins(30);
 
 pub const ACCESS_KEY_ENV: &str = "MEETRS_R2_ACCESS_KEY_ID";
 pub const SECRET_KEY_ENV: &str = "MEETRS_R2_SECRET_ACCESS_KEY";

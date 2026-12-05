@@ -775,8 +775,7 @@ fn finish_chunk(
         index,
         file: path
             .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default(),
+            .map_or_default(|n| n.to_string_lossy().into_owned()),
         duration_secs: duration.as_secs_f64(),
         started_offset_secs: started_offset.as_secs_f64(),
     });
@@ -785,8 +784,7 @@ fn finish_chunk(
     if let Some(db) = sinks.db.as_mut() {
         let file = path
             .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .map_or_default(|n| n.to_string_lossy().into_owned());
         if let Err(e) = db.record_chunk(
             dir,
             index,

@@ -163,6 +163,13 @@ If no Vulkan driver is available (`VK_ICD_FILENAMES=/nonexistent` simulates this
 whisper.cpp logs `no GPU found` and transcribes on the CPU. In that run the RTF was
 0.44, and the run still succeeded.
 
+## Minimum supported Rust version
+
+meetrs builds with Rust 1.98 or later (`rust-version` in `Cargo.toml`). As an
+application it tracks recent stable: the MSRV stays within two releases of the
+latest stable (N-2, about three months), and CI tests it. An MSRV bump is a
+minor-version change and lands in its own commit.
+
 ## Transcription model
 
 First run downloads the transcription model (`ggml-small.en-tdrz.bin`, 465 MiB)

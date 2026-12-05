@@ -221,8 +221,7 @@ pub fn run() -> Result<()> {
             let root = types::recordings_dir()?;
             let since = dir
                 .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
+                .map_or_default(|n| n.to_string_lossy().into_owned());
             Some(r2::spawn_periodic(
                 std::sync::Arc::clone(u),
                 root,

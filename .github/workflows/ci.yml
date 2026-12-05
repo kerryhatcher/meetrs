@@ -116,12 +116,24 @@ jobs:
           key: msrv
       - run: cargo test --locked --features vulkan
 
+  vet:
+    name: cargo vet (supply-chain audits)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
+        with:
+          tool: cargo-vet
+      - run: cargo vet --locked
+
   # The one check to require in the branch ruleset, so renaming or adding a
   # matrix entry never needs a ruleset edit.
   ci-success:
     name: ci-success
     if: always()
-    needs: [lint, test, msrv]
+    needs: [lint, test, msrv, vet]
     runs-on: ubuntu-latest
     steps:
       - name: every job passed

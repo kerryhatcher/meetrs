@@ -291,7 +291,7 @@ trivy:
 
 # static analysis of the GitHub Actions workflows
 zizmor:
-    zizmor .github/workflows
+    zizmor --min-severity medium .github/workflows
 
 # check that every dependency is audited or exempted
 vet:

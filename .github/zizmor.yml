@@ -17,3 +17,8 @@ rules:
   unpinned-images:
     ignore:
       - release.yml:115
+  # `./` and `$/` mean the same here. bessemer's ci/actions-pinned check does
+  # not recognize `$/` as a local workflow, so scripts/dist-fixup.sh writes `./`.
+  self-repository:
+    ignore:
+      - release.yml:225

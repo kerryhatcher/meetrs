@@ -44,3 +44,6 @@ bessemer.md
 
 # Personal Claude Code settings
 .claude/settings.local.json
+
+# Coverage profiles from instrumented child processes
+*.profraw

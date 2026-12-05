@@ -106,3 +106,25 @@ confined to reviewed modules under unsafe_code = deny"`. If MIT-only stays, also
 
 - One commit per numbered item (or sub-step), Conventional Commits, signed.
 - Run `just ci` after each phase. Run `bessemer --target-level N` to confirm each tier.
+
+## Status (2026-12-05): implemented
+
+All items are done on the `standards` branch. `just ci` passes and
+`bessemer` reports level 3 of 3. Differences from the plan:
+
+- **Release targets:** dist builds Linux (`x86_64-unknown-linux-gnu`) only. A
+  bare macOS binary cannot get system-audio consent, so macOS keeps the source
+  install (`just install`).
+- **Lints:** `cast_precision_loss` is allowed crate-wide (audio math);
+  `[lints.cargo]` waits for an MSRV of 1.100.
+- **heapless advisories:** nine unsound advisories via flacenc are ignored in
+  `deny.toml` with reasons, to revisit by 2027-03-05.
+- **cargo vet:** 291 baseline exemptions remain (see `supply-chain/README.md`).
+- **insta snapshots:** not added; the CLI tests assert on exact output instead.
+- **Coverage / mutants:** `just coverage` and `just mutants` exist; no CI gate.
+
+Still to do outside the repository (see `docs/releasing.md`): the first manual
+`cargo publish`, Trusted Publishing, the `release` environment, the release
+GitHub App, rulesets and security settings. The macOS-only code
+(`src/capture/macos.rs`, `src/tcc.rs`) cannot be linted on Linux; its first
+check is the macOS lint job in CI.

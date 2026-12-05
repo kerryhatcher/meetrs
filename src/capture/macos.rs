@@ -176,7 +176,9 @@ impl Drop for Guard {
 
 pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> {
     let state_cell = STATE.get_or_init(|| Mutex::new(None));
-    let mut state_guard = state_cell.lock().unwrap();
+    let mut state_guard = state_cell
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if state_guard.is_some() {
         return Err(anyhow!("capture already started; call stop() first"));
     }
@@ -549,7 +551,7 @@ fn discover_input_streams(device_id: AudioObjectID) -> Result<Vec<AudioObjectID>
             0,
             std::ptr::null(),
             NonNull::from(&mut io_size),
-            NonNull::new(ids.as_mut_ptr().cast::<c_void>()).unwrap(),
+            NonNull::from(ids.as_mut_slice()).cast::<c_void>(),
         )
     };
     check(
@@ -561,7 +563,9 @@ fn discover_input_streams(device_id: AudioObjectID) -> Result<Vec<AudioObjectID>
 
 pub fn stop() {
     let Some(cell) = STATE.get() else { return };
-    let mut guard = cell.lock().unwrap();
+    let mut guard = cell
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(state) = guard.take() else { return };
     // SAFETY: the IDs came from start() and are destroyed exactly once: State
     // was just taken out of the mutex, so no second stop() can see them.
@@ -623,7 +627,7 @@ fn device_uid_string(device_id: AudioObjectID) -> Result<String> {
 
 /// Build a `CFString` from one of the `&CStr` property-key constants.
 fn cfkey(key: &std::ffi::CStr) -> CFRetained<CFString> {
-    CFString::from_str(key.to_str().expect("property keys are ASCII"))
+    CFString::from_str(&key.to_string_lossy())
 }
 
 /// Fetch a fixed-size Core Audio property. `T` must exactly match the
@@ -656,7 +660,7 @@ fn get_property<T>(
             q_size,
             q_ptr,
             NonNull::from(&mut size),
-            NonNull::new(value.as_mut_ptr().cast::<c_void>()).unwrap(),
+            NonNull::from(&mut value).cast::<c_void>(),
         )
     };
     check(status, "AudioObjectGetPropertyData")?;

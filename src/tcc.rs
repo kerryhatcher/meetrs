@@ -37,6 +37,7 @@ use anyhow::{Result, anyhow};
 
 /// Set in the re-executed image. Its presence means "already our own responsible
 /// process", which is what keeps the re-exec from looping forever.
+/// Must match the `c"MEETRS_OWN_RESPONSIBILITY=1"` literal in `reexec_disclaimed`.
 const SENTINEL: &str = "MEETRS_OWN_RESPONSIBILITY";
 
 /// Replace the current process image instead of forking a child: same pid, same
@@ -127,7 +128,7 @@ fn reexec_disclaimed(exe: &Path) -> anyhow::Error {
             env_owned.push(c);
         }
     }
-    env_owned.push(CString::new(format!("{SENTINEL}=1")).expect("no NUL in a literal"));
+    env_owned.push(CString::from(c"MEETRS_OWN_RESPONSIBILITY=1"));
 
     let terminated = |owned: &[CString]| -> Vec<*mut libc::c_char> {
         owned

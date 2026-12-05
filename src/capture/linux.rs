@@ -660,12 +660,16 @@ fn teardown(running: Running) {
 
 pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> {
     let state_cell = STATE.get_or_init(|| Mutex::new(None));
-    let mut state_guard = state_cell.lock().unwrap();
+    let mut state_guard = state_cell
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if state_guard.is_some() {
         bail!("capture already started; call stop() first");
     }
 
-    *STREAM_FAULT.lock().unwrap() = None;
+    *STREAM_FAULT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     let (out_prod, out_cons) = rtrb::RingBuffer::<f32>::new(ring_samples);
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
     let (quit_tx, quit_rx) = pw::channel::channel::<()>();
@@ -715,7 +719,10 @@ pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> 
 
 pub fn stop() {
     let Some(cell) = STATE.get() else { return };
-    let running = cell.lock().unwrap().take();
+    let running = cell
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
     if let Some(running) = running {
         teardown(running);
     }

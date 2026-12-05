@@ -357,14 +357,14 @@ fn session_for<'a>(current: &'a mut Option<SessionState>, job: &Job) -> &'a mut 
         .parent()
         .unwrap_or_else(|| Path::new(""))
         .to_path_buf();
-    if current.as_ref().is_none_or(|s| s.dir != dir) {
-        *current = Some(SessionState {
-            dir,
-            meta: None,
-            transcript_md: String::new(),
-        });
+    if current.as_ref().is_some_and(|s| s.dir != dir) {
+        *current = None;
     }
-    current.as_mut().expect("set just above")
+    current.get_or_insert_with(|| SessionState {
+        dir,
+        meta: None,
+        transcript_md: String::new(),
+    })
 }
 
 #[expect(
@@ -436,10 +436,7 @@ pub fn run(rx: Receiver<Job>, model: PathBuf, tx: Sender<Status>) -> Result<()> 
         let session_meta = match &state.meta {
             Some(m) => m,
             None => match load_session_meta(&dir) {
-                Ok(m) => {
-                    state.meta = Some(m);
-                    state.meta.as_ref().unwrap()
-                }
+                Ok(m) => &*state.meta.insert(m),
                 Err(e) => {
                     let _ = tx.send(Status::TranscribeFailed {
                         index: job.index,

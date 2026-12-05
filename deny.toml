@@ -30,6 +30,10 @@ confidence-threshold = 0.9
 # they are reported but do not fail the check.
 multiple-versions = "warn"
 wildcards = "deny"
+# TLS is rustls. Keep OpenSSL out of the graph.
+deny = [
+    { crate = "openssl-sys", use-instead = "rustls" },
+]
 
 [sources]
 unknown-registry = "deny"

@@ -59,10 +59,11 @@ sha2 = "0.11.0"
 # external install. The `metal` feature (Apple GPU) is macOS-only; see the
 # target table below.
 whisper-rs = { version = "0.16.0" }
-# native-tls uses the platform TLS library instead of vendoring ring's C and
-# assembly: Security.framework on macOS, OpenSSL on Linux (so Linux builds need
-# openssl-devel and pkgconf).
-ureq = { version = "3.3.0", default-features = false, features = ["native-tls", "gzip"] }
+# TLS is rustls with its default aws-lc-rs provider (post-quantum key exchange)
+# and bundled webpki roots: no OpenSSL and no system TLS library. aws-lc-sys
+# builds C, which needs nothing beyond the C/C++ toolchain whisper.cpp already
+# requires. openssl-sys is banned in deny.toml.
+ureq = { version = "3.3.0", default-features = false, features = ["rustls", "gzip"] }
 ratatui = "0.30.2"
 crossterm = "0.29.0"
 rtrb = "0.3.4"

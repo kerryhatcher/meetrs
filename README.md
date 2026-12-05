@@ -55,13 +55,17 @@ Build dependencies (Fedora package names):
 
 ```sh
 sudo dnf install clang clang-devel cmake gcc gcc-c++ pkgconf-pkg-config \
-  openssl-devel pipewire-devel
+  pipewire-devel
 ```
 
 - `clang`, `clang-devel`: `bindgen` generates the PipeWire and whisper.cpp bindings.
-- `cmake`, `gcc`, `gcc-c++`: whisper.cpp is compiled from source.
+- `cmake`, `gcc`, `gcc-c++`: whisper.cpp and aws-lc (the TLS crypto provider)
+  are compiled from source.
 - `pkgconf-pkg-config`, `pipewire-devel`: PipeWire is found through pkg-config.
-- `openssl-devel`: TLS (for the model download) goes through OpenSSL.
+
+TLS (model download, R2 upload) uses rustls with bundled root certificates, so
+no OpenSSL or system TLS library is needed.
+
 GPU backends are optional. Without one, whisper.cpp runs on the CPU and nothing
 GPU-related is needed to build.
 

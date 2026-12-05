@@ -5,6 +5,10 @@ edition = "2024"
 license = "MIT"
 description = "Terminal meeting recorder: captures mic + system audio, chunked on natural pauses"
 repository = "https://github.com/kerryhatcher/meetrs"
+readme = "README.md"
+keywords = ["audio", "meeting", "transcription", "whisper", "recorder"]
+categories = ["command-line-utilities", "multimedia::audio"]
+rust-version = "1.89"
 
 [dependencies]
 anyhow = "1.0.104"

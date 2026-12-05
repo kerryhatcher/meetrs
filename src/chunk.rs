@@ -1,10 +1,10 @@
 //! Silence-driven chunking and WAV writing.
 //!
 //! CONTRACT (do not change):
-//!   pub struct StopFlag; impl StopFlag { fn new() -> Self; fn stop(&self); fn stopped(&self) -> bool; }
-//!   impl Clone for StopFlag
-//!   pub struct Summary { pub chunks: u32, pub total: std::time::Duration, pub sessions: Vec<PathBuf> }
-//!   pub fn run(consumer, info, dir, tx: mpsc::Sender<Status>, jobs: mpsc::Sender<Job>, stop: StopFlag) -> Result<Summary>
+//!   pub struct `StopFlag`; impl `StopFlag` { fn `new()` -> Self; fn stop(&self); fn stopped(&self) -> bool; }
+//!   impl Clone for `StopFlag`
+//!   pub struct Summary { pub chunks: u32, pub total: `std::time::Duration`, pub sessions: Vec<PathBuf> }
+//!   pub fn run(consumer, info, dir, tx: `mpsc::Sender`<Status>, jobs: `mpsc::Sender`<Job>, stop: `StopFlag`) -> Result<Summary>
 
 use crate::types::{
     CaptureInfo, IDLE_ROLLOVER, Job, MIN_CHUNK, SILENCE_TO_CUT, Status, max_chunk, max_chunk_bytes,
@@ -47,7 +47,7 @@ pub struct Summary {
 /// Result of feeding one frame-window into the silence state machine.
 #[derive(Debug, PartialEq, Eq)]
 enum Cut {
-    /// Silence exceeded SILENCE_TO_CUT: close the current chunk (if any speech was captured).
+    /// Silence exceeded `SILENCE_TO_CUT`: close the current chunk (if any speech was captured).
     Silence,
     /// The time or size limit was reached: force a cut regardless of silence state.
     HardCap,
@@ -67,7 +67,7 @@ struct Chunker {
     chunk_frames: u64,
     /// Speech-only frames in the current open chunk (excludes silence runs) —
     /// this plus a bounded trailing-silence tail is what actually ends up on
-    /// disk, and is what the MIN_CHUNK runt check is really measuring.
+    /// disk, and is what the `MIN_CHUNK` runt check is really measuring.
     speech_frames: u64,
     /// Whether we've seen speech since the current chunk (or gap) started.
     has_speech: bool,
@@ -81,8 +81,9 @@ impl Chunker {
         // 32-bit float, so four bytes per channel per frame. One second of
         // frames is held back for the pre-roll and for the batch that crosses
         // the limit, so the file stays under `max_chunk_bytes`.
-        let bytes_per_frame = channels.max(1) as u64 * 4;
-        let max_frames = (max_chunk_bytes() / bytes_per_frame).saturating_sub(sample_rate as u64);
+        let bytes_per_frame = u64::from(channels.max(1)) * 4;
+        let max_frames =
+            (max_chunk_bytes() / bytes_per_frame).saturating_sub(u64::from(sample_rate));
         Chunker {
             silence_to_cut: SILENCE_TO_CUT,
             max_chunk: max_chunk(),
@@ -97,7 +98,7 @@ impl Chunker {
     }
 
     fn frames_to_duration(&self, frames: u64) -> Duration {
-        Duration::from_secs_f64(frames as f64 / self.sample_rate as f64)
+        Duration::from_secs_f64(frames as f64 / f64::from(self.sample_rate))
     }
 
     /// Feed `frames` frames' worth of a speech/no-speech decision. Returns
@@ -199,7 +200,7 @@ struct OpenChunk {
 }
 
 fn open_chunk(dir: &Path, index: u32, info: &CaptureInfo, offset: Duration) -> Result<OpenChunk> {
-    let path = dir.join(format!("chunk-{:03}.wav", index));
+    let path = dir.join(format!("chunk-{index:03}.wav"));
     let spec = hound::WavSpec {
         channels: info.channels,
         sample_rate: info.sample_rate,
@@ -276,14 +277,13 @@ pub fn run(
     // it shouldn't fail — but losing a whole recording because a VAD wouldn't
     // init would be far worse than degraded RMS-threshold chunking, so guard
     // it anyway and fall back rather than aborting.
-    let vad = match std::panic::catch_unwind(Vad::new) {
-        Ok(v) => Some(v),
-        Err(_) => {
-            let _ = tx.send(Status::Warning(
-                "VAD failed to initialize; falling back to RMS-threshold chunking".into(),
-            ));
-            None
-        }
+    let vad = if let Ok(v) = std::panic::catch_unwind(Vad::new) {
+        Some(v)
+    } else {
+        let _ = tx.send(Status::Warning(
+            "VAD failed to initialize; falling back to RMS-threshold chunking".into(),
+        ));
+        None
     };
     let mut clock = jiff::ZonedDateTime::now;
     let mut new_dir_for = session_dir;
@@ -312,7 +312,7 @@ pub fn run(
 /// the next session starts when speech is next detected. It is started by speech
 /// rather than by the clock so that quiet stretches (overnight, a meeting that
 /// never began) leave no empty sessions behind.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn record(
     mut consumer: rtrb::Consumer<f32>,
     info: CaptureInfo,
@@ -377,7 +377,7 @@ fn record(
 
     // Pre-roll ring: keep last ~200ms of frames so speech onset isn't clipped.
     // Bounded: capacity = 200ms worth of interleaved samples.
-    let preroll_frames_cap = (info.sample_rate as u64 * 200 / 1000).max(1);
+    let preroll_frames_cap = (u64::from(info.sample_rate) * 200 / 1000).max(1);
     let ch = info.channels as usize;
     let mut preroll: Vec<f32> = Vec::with_capacity(preroll_frames_cap as usize * ch);
 
@@ -387,7 +387,7 @@ fn record(
     // flushed (the rest of the silence is dropped). If speech resumes first,
     // the whole hold flushes — it was just a mid-chunk pause, not trailing silence.
     // Bound: 300ms of frames, same cap style as the pre-roll.
-    let tail_keep_frames_cap = (info.sample_rate as u64 * 300 / 1000).max(1);
+    let tail_keep_frames_cap = (u64::from(info.sample_rate) * 300 / 1000).max(1);
     let mut hold: Vec<f32> = Vec::new();
 
     let mut last_dropped: u64 = 0;
@@ -583,7 +583,8 @@ fn record(
 
         // Open a chunk the moment speech is present and none is open yet.
         if chunker.open && current.is_none() {
-            let offset = Duration::from_secs_f64(session_frames as f64 / info.sample_rate as f64);
+            let offset =
+                Duration::from_secs_f64(session_frames as f64 / f64::from(info.sample_rate));
             let mut oc = open_chunk(&dir, next_index, &info, offset)?;
             // Seed with pre-roll so we don't clip the first syllable.
             if !preroll.is_empty() {
@@ -693,8 +694,7 @@ fn record(
 /// discard audio; otherwise it is left for a human to look at.
 fn discard_empty_session(dir: &Path, db: Option<&mut crate::db::Db>, tx: &Sender<Status>) {
     let only_meta = std::fs::read_dir(dir)
-        .map(|entries| entries.flatten().all(|e| e.file_name() == "meta.json"))
-        .unwrap_or(false);
+        .is_ok_and(|entries| entries.flatten().all(|e| e.file_name() == "meta.json"));
     if !only_meta {
         return;
     }
@@ -753,7 +753,7 @@ fn finish_chunk(
     file.sync_all()?;
     let bytes = file.metadata()?.len();
 
-    let duration = Duration::from_secs_f64(frames_written as f64 / sample_rate as f64);
+    let duration = Duration::from_secs_f64(frames_written as f64 / f64::from(sample_rate));
 
     if duration < MIN_CHUNK {
         std::fs::remove_file(&path)?;
@@ -833,14 +833,14 @@ struct LevelAcc {
 
 impl LevelAcc {
     fn add(&mut self, sys_rms: f32, sys_peak: f32, mic_rms: f32, mic_peak: f32) {
-        self.sys_rms_sum += sys_rms as f64;
-        self.mic_rms_sum += mic_rms as f64;
+        self.sys_rms_sum += f64::from(sys_rms);
+        self.mic_rms_sum += f64::from(mic_rms);
         self.sys_peak = self.sys_peak.max(sys_peak);
         self.mic_peak = self.mic_peak.max(mic_peak);
         self.n += 1;
     }
     fn take(&mut self) -> (f32, f32, f32, f32) {
-        let n = self.n.max(1) as f64;
+        let n = f64::from(self.n.max(1));
         let out = (
             (self.sys_rms_sum / n) as f32,
             self.sys_peak,
@@ -870,14 +870,14 @@ fn compute_levels(buf: &[f32], ch: usize, info: &CaptureInfo) -> (f32, f32, f32,
         for &c in &[s0, s1] {
             if c < ch {
                 let v = buf[base + c];
-                sys_sq += (v as f64) * (v as f64);
+                sys_sq += f64::from(v) * f64::from(v);
                 sys_peak = sys_peak.max(v.abs());
             }
         }
         for &c in &[m0, m1] {
             if c < ch {
                 let v = buf[base + c];
-                mic_sq += (v as f64) * (v as f64);
+                mic_sq += f64::from(v) * f64::from(v);
                 mic_peak = mic_peak.max(v.abs());
             }
         }

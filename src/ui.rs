@@ -1,7 +1,7 @@
 //! Ratatui terminal UI.
 //!
 //! CONTRACT (do not change):
-//!   pub fn run(rx: mpsc::Receiver<Status>, dir: &Path, info: CaptureInfo, stop: &StopFlag) -> Result<()>
+//!   pub fn run(rx: `mpsc::Receiver`<Status>, dir: &Path, info: `CaptureInfo`, stop: &`StopFlag`) -> Result<()>
 //!
 //! Owns the terminal: enters raw mode + alternate screen, runs the event loop
 //! until the user quits or `stop` is set, and restores the terminal on EVERY
@@ -45,7 +45,7 @@ fn to_dbfs(rms: f32) -> f32 {
     }
 }
 
-/// Maps a dBFS value to a 0..=100 gauge percent against the [FLOOR_DB, 0] range.
+/// Maps a dBFS value to a 0..=100 gauge percent against the [`FLOOR_DB`, 0] range.
 fn db_to_percent(db: f32) -> u16 {
     (((db - FLOOR_DB) / -FLOOR_DB).clamp(0.0, 1.0) * 100.0).round() as u16
 }
@@ -81,7 +81,7 @@ impl Peak {
         }
     }
 
-    /// Linearly decay the held value to zero over PEAK_HOLD, then reset.
+    /// Linearly decay the held value to zero over `PEAK_HOLD`, then reset.
     fn decayed(&mut self, now: Instant) -> f32 {
         match self.set_at {
             Some(t) => {
@@ -174,10 +174,10 @@ impl App {
                 bytes,
                 ..
             } => {
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| path.display().to_string());
+                let name = path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |n| n.to_string_lossy().into_owned(),
+                );
                 self.chunks.push_front(ClosedChunk {
                     name,
                     duration,
@@ -449,7 +449,7 @@ fn draw_warning(frame: &mut Frame, area: Rect, app: &App) {
     );
 }
 
-/// Chunks on the left, live transcript on the right. Below MIN_SPLIT_WIDTH two
+/// Chunks on the left, live transcript on the right. Below `MIN_SPLIT_WIDTH` two
 /// bordered columns leave too few usable characters for either to be readable,
 /// so the transcript takes the whole pane — it's the half worth reading.
 const MIN_SPLIT_WIDTH: u16 = 60;
@@ -497,7 +497,7 @@ fn draw_chunks(frame: &mut Frame, area: Rect, app: &App) {
         })
         .collect();
     let mut items = items;
-    for t in app.transcribed.iter() {
+    for t in &app.transcribed {
         items.push(ListItem::new(format!("  ↳ {t}")));
     }
     let list = List::new(items).block(

@@ -75,7 +75,7 @@ pub fn run(dir: &Path, warn: &mut dyn FnMut(String)) -> Result<Savings> {
             continue;
         }
         let flac = wav.with_extension("flac");
-        let before = std::fs::metadata(&wav).map(|m| m.len()).unwrap_or(0);
+        let before = std::fs::metadata(&wav).map_or(0, |m| m.len());
         match compress_one(&wav, &flac) {
             Ok(after) => {
                 if let Err(e) = std::fs::remove_file(&wav) {
@@ -128,9 +128,10 @@ pub fn sessions() -> Result<Vec<PathBuf>> {
 }
 
 fn name(p: &Path) -> String {
-    p.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| p.display().to_string())
+    p.file_name().map_or_else(
+        || p.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
 }
 
 /// Every `chunk-NNN.wav` in the session dir, in index order.

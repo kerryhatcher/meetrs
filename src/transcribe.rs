@@ -2,7 +2,7 @@
 //! soon as they land, so transcription of chunk N overlaps recording of chunk N+1.
 //!
 //! CONTRACT (do not change):
-//!   pub fn run(rx: mpsc::Receiver<Job>, model: PathBuf, tx: mpsc::Sender<Status>) -> Result<()>
+//!   pub fn run(rx: `mpsc::Receiver`<Job>, model: `PathBuf`, tx: `mpsc::Sender`<Status>) -> Result<()>
 //!
 //! A job's session directory is the parent of its chunk file, so the worker
 //! follows the writer across the midnight rollover without being told.
@@ -49,7 +49,10 @@ fn downmix_leg(interleaved: &[f32], channels: usize, leg: (u16, u16)) -> Result<
     let mut out = Vec::with_capacity(frames);
     for f in 0..frames {
         let base = f * channels;
-        out.push((interleaved[base + c0] + interleaved[base + c1]) * 0.5);
+        out.push(f32::midpoint(
+            interleaved[base + c0],
+            interleaved[base + c1],
+        ));
     }
     Ok(out)
 }
@@ -60,7 +63,7 @@ fn resample_to_whisper_rate(mono: &[f32], from_rate: u32) -> Result<Vec<f32>> {
     if mono.is_empty() {
         return Ok(Vec::new());
     }
-    let ratio = WHISPER_SAMPLE_RATE as f64 / from_rate as f64;
+    let ratio = f64::from(WHISPER_SAMPLE_RATE) / f64::from(from_rate);
     let mut resampler = Async::<f32>::new_sinc(
         ratio,
         1.0, // fixed ratio: never adjusted at runtime
@@ -192,9 +195,7 @@ fn model_supports_tdrz(model: &Path) -> bool {
 fn whisper_threads() -> i32 {
     // Leave at least one core for the audio callback + writer thread — an
     // overrun there is far worse than transcription running a bit slower.
-    let cores = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(4);
+    let cores = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
     cores.saturating_sub(1).max(1) as i32
 }
 
@@ -291,7 +292,7 @@ fn process_job(
         .collect::<std::result::Result<_, _>>()
         .context("reading wav samples")?;
     let total_frames = interleaved.len() / channels.max(1);
-    let audio_secs = total_frames as f64 / spec.sample_rate as f64;
+    let audio_secs = total_frames as f64 / f64::from(spec.sample_rate);
 
     let mic_mono = downmix_leg(&interleaved, meta.channels as usize, meta.mic_channels)?;
     let sys_mono = downmix_leg(&interleaved, meta.channels as usize, meta.system_channels)?;

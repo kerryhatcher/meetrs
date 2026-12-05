@@ -21,7 +21,7 @@ use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
 
-/// Signing region. R2 ignores the value but SigV4 requires one, and `auto` is
+/// Signing region. R2 ignores the value but `SigV4` requires one, and `auto` is
 /// what Cloudflare's documentation uses.
 const REGION: &str = "auto";
 
@@ -406,14 +406,14 @@ pub fn spawn_periodic(
 }
 
 /// Percent-encode an object key for the URI, keeping `/` as the separator.
-/// SigV4 requires exactly this encoding on both the request and the signature,
+/// `SigV4` requires exactly this encoding on both the request and the signature,
 /// so the two must come from the same string.
 fn encode_path(key: &str) -> String {
     let mut out = String::with_capacity(key.len());
     for &b in key.as_bytes() {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
-                out.push(b as char)
+                out.push(b as char);
             }
             _ => out.push_str(&format!("%{b:02X}")),
         }
@@ -473,7 +473,7 @@ pub fn sign_put(
     headers
 }
 
-/// The SigV4 signing key: four chained HMACs over the date, region and service.
+/// The `SigV4` signing key: four chained HMACs over the date, region and service.
 pub fn signing_key(secret: &str, date_stamp: &str, region: &str, service: &str) -> [u8; 32] {
     let k_date = hmac_sha256(format!("AWS4{secret}").as_bytes(), date_stamp.as_bytes());
     let k_region = hmac_sha256(&k_date, region.as_bytes());

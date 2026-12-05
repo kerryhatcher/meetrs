@@ -1,16 +1,16 @@
-//! Linux system-audio + microphone capture over PipeWire.
+//! Linux system-audio + microphone capture over `PipeWire`.
 //!
 //! Output matches macOS: interleaved f32 at `SAMPLE_RATE`, three channels.
 //! Index 0 is the microphone (mono), indices 1 and 2 are system audio (stereo).
 //!
-//! Two capture streams run on one PipeWire main loop, on a thread this module
+//! Two capture streams run on one `PipeWire` main loop, on a thread this module
 //! owns:
 //!
 //!   - mic: the default source, plain capture, requested as 1 channel F32LE.
 //!   - system: the default sink's monitor (`stream.capture.sink = true`),
 //!     requested as 2 channels F32LE.
 //!
-//! Both are requested at 48 kHz. PipeWire's adapter converts the device format
+//! Both are requested at 48 kHz. `PipeWire`'s adapter converts the device format
 //! to the requested one, so this module never resamples or remixes.
 //!
 //! Each stream's `process` callback pushes its samples into its own SPSC ring
@@ -18,9 +18,9 @@
 //! which pairs mic and system frames into the output ring.
 //!
 //! CLOCK SYNC, AND ITS LIMITS. This is NOT the single-IOProc guarantee macOS has.
-//! The macOS aggregate device runs both legs from one IOProc, so Core Audio syncs
+//! The macOS aggregate device runs both legs from one `IOProc`, so Core Audio syncs
 //! them sample-accurately. Here the two legs are separate streams. They are
-//! aligned only by the PipeWire graph clock, which both follow after adapter
+//! aligned only by the `PipeWire` graph clock, which both follow after adapter
 //! resampling. Consequences:
 //!   - Pairing is by arrival order, not by timestamp. The legs may sit a few
 //!     milliseconds apart, and that offset can vary.
@@ -33,8 +33,8 @@
 //!     bound to the sink and source that were default at `start()`.
 //!
 //! CONTRACT (do not change):
-//!   pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)>
-//!   pub fn stop()
+//!   pub fn `start(ring_samples`: usize) -> Result<(`CaptureInfo`, `rtrb::Consumer`<f32>)>
+//!   pub fn `stop()`
 
 use std::cell::{Cell, RefCell};
 use std::io::Cursor;
@@ -95,7 +95,7 @@ const SYS_SILENCE_CHECK_TICKS: u32 = (STARTUP_TIMEOUT.as_millis() / MIXER_TICK.a
 /// reports it.
 static STREAM_FAULT: Mutex<Option<String>> = Mutex::new(None);
 
-/// Mirrors the macOS `IoStats`, with these meanings on PipeWire:
+/// Mirrors the macOS `IoStats`, with these meanings on `PipeWire`:
 /// - `calls`: process callbacks across both legs.
 /// - `shape_mismatch`: callbacks with no data block, or a byte count that is not
 ///   a whole number of frames.
@@ -291,7 +291,7 @@ impl Startup {
 
     fn on_state(&self, leg: &str, bit: u8, state: &StreamState) {
         match state {
-            StreamState::Error(e) => self.error(leg, e.to_string()),
+            StreamState::Error(e) => self.error(leg, e.clone()),
             // Once a stream has streamed, dropping back to unconnected means
             // PipeWire has lost its link, for example the device was unplugged.
             StreamState::Unconnected if self.streaming.get() & bit != 0 => {
@@ -324,7 +324,7 @@ fn sink_never_delivered(tick: u32, sys_callbacks: u64) -> bool {
 }
 
 /// The F32LE format request for one leg. Rate and channel count are fixed, so
-/// PipeWire's adapter converts whatever the device runs at.
+/// `PipeWire`'s adapter converts whatever the device runs at.
 fn format_param(channels: u32) -> Result<Vec<u8>> {
     let mut info = AudioInfoRaw::new();
     info.set_format(AudioFormat::F32LE);
@@ -343,7 +343,7 @@ fn format_param(channels: u32) -> Result<Vec<u8>> {
     Ok(cursor.into_inner())
 }
 
-/// Process callback for one leg. Runs on PipeWire's realtime thread. It does not
+/// Process callback for one leg. Runs on `PipeWire`'s realtime thread. It does not
 /// allocate or lock. It pushes whole frames into the leg's ring, or counts them
 /// as dropped if the ring is full.
 fn on_process(stream: &Stream, leg: &mut LegData) {
@@ -391,8 +391,8 @@ fn on_process(stream: &Stream, leg: &mut LegData) {
     }
 }
 
-/// Everything that lives on the PipeWire thread. Built and dropped there, since
-/// PipeWire objects are not `Send`.
+/// Everything that lives on the `PipeWire` thread. Built and dropped there, since
+/// `PipeWire` objects are not `Send`.
 fn run_loop(
     ready: mpsc::Sender<Result<(), String>>,
     quit: pw::channel::Receiver<()>,
@@ -594,7 +594,7 @@ fn run_loop(
     Ok(())
 }
 
-/// `param_changed` for one leg. Fails startup if PipeWire negotiated anything
+/// `param_changed` for one leg. Fails startup if `PipeWire` negotiated anything
 /// other than the 48 kHz, channel-count format we asked for, or if the format
 /// pod cannot be read at all: an unreadable format is not one we can vouch for,
 /// so the stream must not run unchecked.

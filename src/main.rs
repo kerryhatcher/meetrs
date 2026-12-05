@@ -767,10 +767,10 @@ fn check() -> Result<()> {
                 let i = i as u16;
                 let v = s.abs();
                 if i >= info.mic_channels.0 && i <= info.mic_channels.1 {
-                    mic_sq += (s * s) as f64;
+                    mic_sq += f64::from(s * s);
                     mic_peak = mic_peak.max(v);
                 } else if i >= info.system_channels.0 && i <= info.system_channels.1 {
-                    sys_sq += (s * s) as f64;
+                    sys_sq += f64::from(s * s);
                     sys_peak = sys_peak.max(v);
                 }
             }
@@ -878,7 +878,7 @@ fn no_callbacks_hint() -> &'static str {
      \"Client is not granted access to the tap\" = denied"
 }
 
-/// Why a capture delivered no callbacks at all, for `--check`. PipeWire's
+/// Why a capture delivered no callbacks at all, for `--check`. `PipeWire`'s
 /// streams never started, so the usual cause is the daemon or its defaults.
 #[cfg(not(target_os = "macos"))]
 fn no_callbacks_hint() -> &'static str {

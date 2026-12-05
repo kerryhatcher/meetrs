@@ -30,8 +30,7 @@ pub const DEFAULT_MAX_CHUNK_BYTES: u64 = 99_000_000;
 pub fn max_chunk() -> Duration {
     crate::config::get()
         .max_chunk_secs
-        .map(Duration::from_secs_f64)
-        .unwrap_or(DEFAULT_MAX_CHUNK)
+        .map_or(DEFAULT_MAX_CHUNK, Duration::from_secs_f64)
 }
 
 /// The size limit for a chunk's WAV, and for any file the uploader sends. Config
@@ -46,7 +45,7 @@ pub fn max_chunk_bytes() -> u64 {
 ///
 /// This has to sit above your room's noise floor and below speech, and that gap
 /// is hardware-specific: a measured ambient floor of 0.0105 RMS on the author's
-/// MacBook mic defeated the original 0.004 default entirely — every chunk stayed
+/// `MacBook` mic defeated the original 0.004 default entirely — every chunk stayed
 /// open forever because the room alone read as sound. Run `meetrs --check` to
 /// measure yours; it prints per-leg RMS with no audio playing.
 pub const DEFAULT_SILENCE_RMS: f32 = 0.02;
@@ -102,7 +101,7 @@ pub struct CaptureInfo {
 // Several fields are written by the writer thread and not (yet) read by the UI —
 // they exist so the recording side reports its full state rather than only what
 // today's screen happens to draw, and they all show up in `{:?}` when debugging.
-#[allow(dead_code)]
+#[expect(dead_code)]
 #[derive(Debug, Clone)]
 pub enum Status {
     /// Emitted ~20x/sec for the meters.
@@ -121,7 +120,7 @@ pub enum Status {
         duration: Duration,
         bytes: u64,
     },
-    /// A chunk was closed and then discarded for being under MIN_CHUNK.
+    /// A chunk was closed and then discarded for being under `MIN_CHUNK`.
     ChunkDiscarded { index: u32, duration: Duration },
     /// Silence-detector state changed. Drives the "listening / paused" indicator.
     Silence { in_silence: bool },
@@ -152,7 +151,7 @@ pub enum Status {
         words: usize,
     },
     /// Polished transcript lines for one chunk, already formatted for display
-    /// (`[hh:mm:ss] leg: text`). Sent alongside TranscribeDone so the UI can
+    /// (`[hh:mm:ss] leg: text`). Sent alongside `TranscribeDone` so the UI can
     /// stream the words themselves, not just the throughput stats.
     Transcript { index: u32, lines: Vec<String> },
     /// Transcription failed for one chunk. Never fatal — the audio is already

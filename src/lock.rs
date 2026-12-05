@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 pub struct InstanceLock(
     // Never read: the flock lives on this open file description, so holding the
     // File *is* holding the lock, and closing it is what releases it.
-    #[allow(dead_code)] File,
+    #[expect(dead_code)] File,
 );
 
 /// Acquire the single-instance lock at `~/.meetrs/meetrs.lock`.

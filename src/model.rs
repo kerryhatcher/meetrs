@@ -22,7 +22,7 @@ pub const MODEL_ENV: &str = "MEETRS_MODEL";
 const FILENAME: &str = "ggml-small.en-tdrz.bin";
 const URL: &str =
     "https://huggingface.co/akashmjn/tinydiarize-whisper.cpp/resolve/main/ggml-small.en-tdrz.bin";
-/// Verified 2026-08-12: matches the git-lfs `oid` HuggingFace's API reports for
+/// Verified 2026-08-12: matches the git-lfs `oid` `HuggingFace`'s API reports for
 /// this file (487,614,184 bytes).
 ///
 /// This is the tinydiarize fine-tune of small.en, and it is the only published
@@ -32,7 +32,7 @@ const URL: &str =
 const SHA256: &str = "ceac3ec06d1d98ef71aec665283564631055fd6129b79d8e1be4f9cc33cc54b4";
 
 /// Path to a ready-to-use Whisper model, downloading it on first run.
-/// `progress` is called with (bytes_so_far, total_bytes_or_0) during download.
+/// `progress` is called with (`bytes_so_far`, `total_bytes_or_0`) during download.
 pub fn ensure(mut progress: impl FnMut(u64, u64)) -> Result<PathBuf> {
     if let Some(over) = env::var_os(MODEL_ENV) {
         let path = PathBuf::from(over);

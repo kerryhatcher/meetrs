@@ -614,3 +614,23 @@ mod tests {
         assert_eq!(app.transcript.front().unwrap(), "line 209");
     }
 }
+
+#[cfg(test)]
+mod proptests {
+    use super::db_to_percent;
+    use proptest::prelude::*;
+
+    proptest! {
+        /// Any level, including NaN and infinities, maps into the gauge range.
+        #[test]
+        fn db_to_percent_stays_in_gauge_range(db in proptest::num::f32::ANY) {
+            prop_assert!(db_to_percent(db) <= 100);
+        }
+
+        #[test]
+        fn db_to_percent_is_monotonic(a in -200.0f32..20.0, b in -200.0f32..20.0) {
+            let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+            prop_assert!(db_to_percent(lo) <= db_to_percent(hi));
+        }
+    }
+}

@@ -635,3 +635,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+mod proptests {
+    use super::quantize;
+    use proptest::prelude::*;
+
+    proptest! {
+        /// Any sample, including NaN and infinities, quantizes inside 24 bits.
+        #[test]
+        fn quantize_stays_inside_24_bits(s in proptest::collection::vec(proptest::num::f32::ANY, 0..64)) {
+            let q = quantize(&s);
+            prop_assert_eq!(q.len(), s.len());
+            prop_assert!(q.iter().all(|&v| (-(1 << 23)..(1 << 23)).contains(&v)));
+        }
+    }
+}

@@ -967,3 +967,26 @@ mod tests {
         println!("BENCH transcript: {transcript}");
     }
 }
+
+#[cfg(test)]
+mod proptests {
+    use super::{fmt_timestamp, resample_to_whisper_rate};
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        /// Never panics, whatever whisper reports (negative, huge, NaN).
+        #[test]
+        fn fmt_timestamp_never_panics(secs in proptest::num::f64::ANY) {
+            let _ = fmt_timestamp(secs);
+        }
+
+        /// 48 kHz in gives one third as many samples out, within a few samples.
+        #[test]
+        fn resample_length_tracks_the_rate(n in 0usize..20_000) {
+            let out = resample_to_whisper_rate(&vec![0.0; n], 48_000).unwrap();
+            prop_assert!(out.len().abs_diff(n / 3) <= 3, "{} -> {}", n, out.len());
+        }
+    }
+}

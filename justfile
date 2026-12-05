@@ -305,6 +305,16 @@ geiger:
 bessemer:
     bessemer
 
+# line coverage from the nextest suite, as lcov.info and a terminal summary
+coverage:
+    cargo llvm-cov nextest --locked --lcov --output-path lcov.info
+    cargo llvm-cov report --summary-only
+
+# mutation-test the lines changed against main, to find weak assertions
+mutants:
+    git diff origin/main... > /tmp/meetrs-mutants.diff
+    cargo mutants --in-diff /tmp/meetrs-mutants.diff
+
 # run every quality and security check; stops on the first failure
 ci: fmt lint doc test audit msrv deny trivy zizmor vet geiger bessemer
 

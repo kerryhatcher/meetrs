@@ -38,7 +38,7 @@ rubato = "4.0.0"
 # `bundled` compiles the SQLite amalgamation into this binary — no libsqlite3
 # dylib, same precedent as whisper.cpp. FTS5 is included in bundled builds
 # (verified: SQLite 3.53.2, highlight() and boolean MATCH both work).
-rusqlite = { version = "0.40.1", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 sha2 = "0.11.0"
 # whisper.cpp, compiled from vendored source into this binary. No dylib, no
 # external install. The `metal` feature (Apple GPU) is macOS-only; see the

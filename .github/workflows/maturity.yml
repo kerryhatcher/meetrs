@@ -1,0 +1,36 @@
+name: maturity
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group: # a required check must also run for the merge queue
+
+# Read-only by default. Only the job below gets more.
+permissions:
+  contents: read
+
+jobs:
+  bessemer:
+    name: bessemer (rusty-dev level 3)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # upload SARIF; code scanning must be enabled
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: cargo install --locked bessemer@0.1.0
+      - run: bessemer --format sarif -o bessemer.sarif -o bessemer.md
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        if: always() && github.event_name != 'merge_group' # the PR run already uploaded it
+        with:
+          sarif_file: bessemer.sarif
+          category: bessemer
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: bessemer-report
+          path: bessemer.md

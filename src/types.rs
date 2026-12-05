@@ -190,66 +190,103 @@ pub fn recordings_dir() -> anyhow::Result<PathBuf> {
 
 /// Local midnight on `date`. A zone whose clocks skip midnight (a DST gap)
 /// resolves to the first instant that exists after it.
-fn local_midnight(date: chrono::NaiveDate) -> chrono::DateTime<chrono::Local> {
-    use chrono::TimeZone;
-    let naive = date.and_hms_opt(0, 0, 0).expect("00:00:00 is a valid time");
-    chrono::Local
-        .from_local_datetime(&naive)
-        .earliest()
-        .or_else(|| {
-            chrono::Local
-                .from_local_datetime(&(naive + chrono::Duration::hours(1)))
-                .earliest()
-        })
-        .expect("a local time within an hour of midnight exists")
+fn local_midnight(date: jiff::civil::Date) -> jiff::ZonedDateTime {
+    midnight_in(date, jiff::tz::TimeZone::system())
+}
+
+fn midnight_in(date: jiff::civil::Date, tz: jiff::tz::TimeZone) -> jiff::ZonedDateTime {
+    date.to_zoned_datetime(tz)
+        .expect("a local midnight exists within the supported range")
+        .start_of_day()
+        .expect("the start of a local day exists")
 }
 
 /// The first local midnight strictly after `t`. A recording still going after
 /// this moment starts a new session at its next speech, so each calendar day is
 /// logged on its own.
-pub fn next_midnight(t: chrono::DateTime<chrono::Local>) -> chrono::DateTime<chrono::Local> {
-    local_midnight(t.date_naive() + chrono::Days::new(1))
+pub fn next_midnight(t: &jiff::ZonedDateTime) -> jiff::ZonedDateTime {
+    local_midnight(
+        t.date()
+            .tomorrow()
+            .expect("tomorrow is within the supported range"),
+    )
+}
+
+/// RFC 3339 with a numeric offset, e.g. `2026-01-15T12:30:00-05:00`, and
+/// fractional seconds only when nonzero. This is the form stored in `meta.json`
+/// and the index, so it must not pick up jiff's `[Zone/Name]` suffix.
+pub fn rfc3339(t: &jiff::ZonedDateTime) -> String {
+    t.strftime("%Y-%m-%dT%H:%M:%S%.f%:z").to_string()
+}
+
+/// The same form for an instant, always at offset `+00:00`.
+pub fn rfc3339_utc(t: jiff::Timestamp) -> String {
+    t.strftime("%Y-%m-%dT%H:%M:%S%.f+00:00").to_string()
 }
 
 /// Where a session's files live: `~/.meetrs/recordings/<rfc3339-ish timestamp>/`.
-pub fn session_dir(started: chrono::DateTime<chrono::Local>) -> anyhow::Result<PathBuf> {
-    Ok(recordings_dir()?.join(started.format("%Y-%m-%dT%H-%M-%S").to_string()))
+pub fn session_dir(started: &jiff::ZonedDateTime) -> anyhow::Result<PathBuf> {
+    Ok(recordings_dir()?.join(started.strftime("%Y-%m-%dT%H-%M-%S").to_string()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{Local, NaiveDate, TimeZone};
+    use jiff::{civil::date, tz::TimeZone};
 
-    fn at(h: u32, m: u32, s: u32) -> chrono::DateTime<Local> {
-        let naive = NaiveDate::from_ymd_opt(2026, 1, 15)
+    fn at(h: i8, m: i8, s: i8) -> jiff::ZonedDateTime {
+        date(2026, 1, 15)
+            .at(h, m, s, 0)
+            .to_zoned_datetime(TimeZone::system())
             .unwrap()
-            .and_hms_opt(h, m, s)
-            .unwrap();
-        Local.from_local_datetime(&naive).unwrap()
     }
 
-    fn next_day_midnight() -> chrono::DateTime<Local> {
-        let naive = NaiveDate::from_ymd_opt(2026, 1, 16)
+    fn next_day_midnight() -> jiff::ZonedDateTime {
+        date(2026, 1, 16)
+            .at(0, 0, 0, 0)
+            .to_zoned_datetime(TimeZone::system())
             .unwrap()
-            .and_hms_opt(0, 0, 0)
+    }
+
+    #[test]
+    fn midnight_skipped_by_dst_resolves_to_the_first_instant_after_the_gap() {
+        // Sao Paulo skipped 2018-11-04 00:00 -> 01:00.
+        let tz = TimeZone::get("America/Sao_Paulo").unwrap();
+        let m = midnight_in(date(2018, 11, 4), tz);
+        assert_eq!(m.datetime(), date(2018, 11, 4).at(1, 0, 0, 0));
+    }
+
+    #[test]
+    fn rfc3339_has_a_numeric_offset_and_no_zone_name() {
+        let t = date(2026, 1, 15)
+            .at(12, 30, 0, 0)
+            .to_zoned_datetime(TimeZone::get("America/New_York").unwrap())
             .unwrap();
-        Local.from_local_datetime(&naive).unwrap()
+        assert_eq!(rfc3339(&t), "2026-01-15T12:30:00-05:00");
+        let frac = date(2026, 1, 15)
+            .at(12, 30, 0, 250_000_000)
+            .to_zoned_datetime(TimeZone::UTC)
+            .unwrap();
+        assert_eq!(rfc3339(&frac), "2026-01-15T12:30:00.25+00:00");
+        assert_eq!(
+            rfc3339_utc(frac.timestamp()),
+            "2026-01-15T12:30:00.25+00:00"
+        );
     }
 
     #[test]
     fn next_midnight_from_midday_is_the_coming_midnight() {
-        assert_eq!(next_midnight(at(12, 30, 0)), next_day_midnight());
+        assert_eq!(next_midnight(&at(12, 30, 0)), next_day_midnight());
     }
 
     #[test]
     fn next_midnight_one_second_early_is_one_second_away() {
-        assert_eq!(next_midnight(at(23, 59, 59)), next_day_midnight());
+        assert_eq!(next_midnight(&at(23, 59, 59)), next_day_midnight());
     }
 
     /// A session that starts exactly at 00:00:00 must not roll over instantly.
     #[test]
     fn next_midnight_is_strictly_after_midnight_itself() {
-        assert_eq!(next_midnight(at(0, 0, 0)), next_day_midnight());
+        assert_eq!(next_midnight(&at(0, 0, 0)), next_day_midnight());
     }
 }

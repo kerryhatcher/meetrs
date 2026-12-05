@@ -234,14 +234,14 @@ impl Uploader {
             sha256_reader_hex(&mut file).with_context(|| format!("hashing {}", path.display()))?;
         file.seek(SeekFrom::Start(0))
             .with_context(|| format!("rewinding {}", path.display()))?;
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         let headers = sign_put(
             &self.creds,
             &self.target.host(),
             &self.target.object_path(&encoded),
             &payload_sha256,
-            &now.format("%Y%m%dT%H%M%SZ").to_string(),
-            &now.format("%Y%m%d").to_string(),
+            &now.strftime("%Y%m%dT%H%M%SZ").to_string(),
+            &now.strftime("%Y%m%d").to_string(),
         );
 
         let url = format!(

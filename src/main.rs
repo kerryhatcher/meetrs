@@ -155,8 +155,8 @@ fn main() -> Result<()> {
     let uploader = uploader_from_config()?.map(std::sync::Arc::new);
 
     // Fail before touching the terminal, so errors are readable.
-    let started = chrono::Local::now();
-    let dir = types::session_dir(started)?;
+    let started = jiff::ZonedDateTime::now();
+    let dir = types::session_dir(&started)?;
     std::fs::create_dir_all(&dir)
         .with_context(|| format!("creating session dir {}", dir.display()))?;
 

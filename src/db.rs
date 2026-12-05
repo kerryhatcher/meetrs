@@ -271,7 +271,7 @@ impl Db {
         self.conn.execute(
             "UPDATE sessions SET ended_at = ?1, total_chunks = ?2, total_secs = ?3 WHERE id = ?4",
             params![
-                chrono::Utc::now().to_rfc3339(),
+                crate::types::rfc3339_utc(jiff::Timestamp::now()),
                 chunks,
                 total_secs,
                 session_id

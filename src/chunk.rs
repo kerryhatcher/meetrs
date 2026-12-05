@@ -225,7 +225,7 @@ fn open_chunk(dir: &Path, index: u32, info: &CaptureInfo, offset: Duration) -> R
 /// there warns and degrades rather than failing the session.
 fn begin_session(
     dir: &Path,
-    started: chrono::DateTime<chrono::Local>,
+    started: &jiff::ZonedDateTime,
     info: &CaptureInfo,
     threshold: f32,
     detector: &str,
@@ -234,7 +234,7 @@ fn begin_session(
 ) -> Result<Meta> {
     std::fs::create_dir_all(dir)?;
     let meta = Meta {
-        started: started.to_rfc3339(),
+        started: crate::types::rfc3339(started),
         sample_rate: info.sample_rate,
         channels: info.channels,
         system_channels: info.system_channels,
@@ -285,7 +285,7 @@ pub fn run(
             None
         }
     };
-    let mut clock = chrono::Local::now;
+    let mut clock = jiff::ZonedDateTime::now;
     let mut new_dir_for = session_dir;
     record(
         consumer,
@@ -319,8 +319,8 @@ fn record(
     first_dir: PathBuf,
     mut db: Option<crate::db::Db>,
     mut vad: Option<Vad>,
-    clock: &mut dyn FnMut() -> chrono::DateTime<chrono::Local>,
-    new_dir_for: &mut dyn FnMut(chrono::DateTime<chrono::Local>) -> Result<PathBuf>,
+    clock: &mut dyn FnMut() -> jiff::ZonedDateTime,
+    new_dir_for: &mut dyn FnMut(&jiff::ZonedDateTime) -> Result<PathBuf>,
     tx: Sender<Status>,
     jobs: Sender<Job>,
     stop: StopFlag,
@@ -340,7 +340,7 @@ fn record(
 
     let mut meta = begin_session(
         &dir,
-        started,
+        &started,
         &info,
         threshold,
         &detector_name,
@@ -351,8 +351,8 @@ fn record(
     // Each calendar day, and each stretch of talking after a long quiet one, is
     // its own session: a recording left running for days would otherwise mix
     // every conversation into one log. See the rollover check below the VAD.
-    let mut rollover_at = next_midnight(started);
-    let mut last_speech_at = started;
+    let mut rollover_at = next_midnight(&started);
+    let mut last_speech_at = started.clone();
     // The session ended for want of speech. It is already finished in the index,
     // and the next speech starts a new one instead of continuing it.
     let mut idle = false;
@@ -468,7 +468,7 @@ fn record(
         }
         let speech = last_mic_speech || last_sys_speech;
         if speech {
-            last_speech_at = now;
+            last_speech_at = now.clone();
         }
 
         // A new session starts on the first speech after the old one ended:
@@ -477,10 +477,10 @@ fn record(
         // recording running in the old directory rather than losing audio; it
         // retries a minute later.
         if speech && (idle || now >= rollover_at) {
-            let begun = new_dir_for(now).and_then(|new_dir| {
+            let begun = new_dir_for(&now).and_then(|new_dir| {
                 let new_meta = begin_session(
                     &new_dir,
-                    now,
+                    &now,
                     &info,
                     threshold,
                     &detector_name,
@@ -496,7 +496,7 @@ fn record(
                         dir.display()
                     )));
                     idle = false;
-                    rollover_at = now + chrono::Duration::minutes(1);
+                    rollover_at = now.clone() + jiff::SignedDuration::from_secs(60);
                 }
                 Ok((new_dir, new_meta)) => {
                     if let Some(mut oc) = current.take() {
@@ -545,14 +545,14 @@ fn record(
                     // The chunk just closed is over; if speech carries on, the
                     // chunker reopens one in the new directory this same batch.
                     chunker.reset_after_cut();
-                    rollover_at = next_midnight(now);
+                    rollover_at = next_midnight(&now);
                     let _ = tx.send(Status::SessionStarted { dir: dir.clone() });
                 }
             }
         } else if !speech
             && !idle
             && current.is_none()
-            && now - last_speech_at >= chrono::Duration::from_std(IDLE_ROLLOVER)?
+            && now.duration_since(&last_speech_at) >= jiff::SignedDuration::try_from(IDLE_ROLLOVER)?
         {
             // Long enough with nobody talking: this meeting is over. Finish it in
             // the index now so it ends when the talking did, not when the next
@@ -933,16 +933,16 @@ mod tests {
     #[test]
     fn begin_session_creates_the_directory_with_an_empty_meta() {
         let dir = scratch_dir("begin").join("2026-10-20T00-00-00");
-        let started = chrono::Local::now();
+        let started = jiff::ZonedDateTime::now();
         let (tx, _rx) = std::sync::mpsc::channel();
 
-        let meta = begin_session(&dir, started, &test_info(), 0.02, "earshot", None, &tx).unwrap();
+        let meta = begin_session(&dir, &started, &test_info(), 0.02, "earshot", None, &tx).unwrap();
 
-        assert_eq!(meta.started, started.to_rfc3339());
+        assert_eq!(meta.started, crate::types::rfc3339(&started));
         assert!(meta.chunks.is_empty());
         let on_disk: serde_json::Value =
             serde_json::from_slice(&std::fs::read(dir.join("meta.json")).unwrap()).unwrap();
-        assert_eq!(on_disk["started"], started.to_rfc3339());
+        assert_eq!(on_disk["started"], crate::types::rfc3339(&started));
         assert_eq!(on_disk["channels"], 4);
         assert_eq!(on_disk["chunks"].as_array().unwrap().len(), 0);
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
@@ -958,7 +958,7 @@ mod tests {
 
         begin_session(
             &dir,
-            chrono::Local::now(),
+            &jiff::ZonedDateTime::now(),
             &test_info(),
             0.02,
             "earshot",
@@ -974,26 +974,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    fn local(day: u32, h: u32, m: u32, s: u32) -> chrono::DateTime<chrono::Local> {
-        use chrono::TimeZone;
-        let naive = chrono::NaiveDate::from_ymd_opt(2026, 1, day)
+    fn local(day: i8, h: i8, m: i8, s: i8) -> jiff::ZonedDateTime {
+        jiff::civil::date(2026, 1, day)
+            .at(h, m, s, 0)
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
             .unwrap()
-            .and_hms_opt(h, m, s)
-            .unwrap();
-        chrono::Local.from_local_datetime(&naive).unwrap()
     }
 
     /// `count` batches of audio read at wall-clock time `at`. `loud` batches are
     /// speech (constant 0.5 clears the RMS-threshold fallback the tests run on),
     /// quiet ones are silence. A batch is 4096 frames, ~85ms of audio.
-    #[derive(Clone, Copy)]
+    #[derive(Clone)]
     struct Script {
         count: usize,
         loud: bool,
-        at: chrono::DateTime<chrono::Local>,
+        at: jiff::ZonedDateTime,
     }
 
-    const fn speech(count: usize, at: chrono::DateTime<chrono::Local>) -> Script {
+    fn speech(count: usize, at: jiff::ZonedDateTime) -> Script {
         Script {
             count,
             loud: true,
@@ -1001,7 +999,7 @@ mod tests {
         }
     }
 
-    const fn quiet(count: usize, at: chrono::DateTime<chrono::Local>) -> Script {
+    fn quiet(count: usize, at: jiff::ZonedDateTime) -> Script {
         Script {
             count,
             loud: false,
@@ -1018,7 +1016,7 @@ mod tests {
         summary: Summary,
         statuses: Vec<Status>,
         /// The time each new session was asked to start at.
-        started_at: Vec<chrono::DateTime<chrono::Local>>,
+        started_at: Vec<jiff::ZonedDateTime>,
     }
 
     /// Run `record` over the scripted batches. The clock reads the first script's
@@ -1034,10 +1032,10 @@ mod tests {
         let batch_samples = 4096 * info.channels as usize;
         let total: usize = script.iter().map(|b| b.count).sum();
         let (mut producer, consumer) = rtrb::RingBuffer::new(batch_samples * total);
-        let mut times = vec![script[0].at];
+        let mut times = vec![script[0].at.clone()];
         for b in script {
             for _ in 0..b.count {
-                times.push(b.at);
+                times.push(b.at.clone());
                 for _ in 0..batch_samples {
                     producer.push(if b.loud { 0.5 } else { 0.0 }).unwrap();
                 }
@@ -1052,8 +1050,8 @@ mod tests {
         let mut clock = move || times.next().expect("clock read more often than scripted");
         let mut started_at = Vec::new();
         let mut made = 1;
-        let mut new_dir_for = |t: chrono::DateTime<chrono::Local>| {
-            started_at.push(t);
+        let mut new_dir_for = |t: &jiff::ZonedDateTime| {
+            started_at.push(t.clone());
             if fail_new_sessions {
                 anyhow::bail!("disk full");
             }
@@ -1122,7 +1120,7 @@ mod tests {
         }
         let meta: serde_json::Value =
             serde_json::from_slice(&std::fs::read(day2.join("meta.json")).unwrap()).unwrap();
-        assert_eq!(meta["started"], local(16, 0, 0, 1).to_rfc3339());
+        assert_eq!(meta["started"], crate::types::rfc3339(&local(16, 0, 0, 1)));
 
         // Both sessions were registered in the index.
         let mut db = crate::db::open_at(&db_path).unwrap();
@@ -1219,7 +1217,7 @@ mod tests {
         let meta: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.join("day2").join("meta.json")).unwrap())
                 .unwrap();
-        assert_eq!(meta["started"], local(15, 11, 0, 0).to_rfc3339());
+        assert_eq!(meta["started"], crate::types::rfc3339(&local(15, 11, 0, 0)));
         let _ = std::fs::remove_dir_all(&root);
     }
 

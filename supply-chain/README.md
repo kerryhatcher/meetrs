@@ -10,4 +10,8 @@ reviews. Replace them with audits over time (`cargo vet suggest`), and review
 a new dependency or version with `cargo vet diff` / `cargo vet certify`
 instead of adding another exemption. Revisit the list by 2027-06-05.
 
+Also exempted on 2026-12-05, at `safe-to-run` (test-only): `insta` and its
+dependencies `console`, `encode_unicode` and `similar`, added for snapshot
+tests.
+
 `cargo vet` rewrites `config.toml`, so keep notes here, not in that file.

@@ -167,6 +167,10 @@ criteria = "safe-to-deploy"
 version = "0.9.1"
 criteria = "safe-to-deploy"
 
+[[exemptions.console]]
+version = "0.16.6"
+criteria = "safe-to-run"
+
 [[exemptions.const-oid]]
 version = "0.10.3"
 criteria = "safe-to-deploy"
@@ -295,6 +299,10 @@ criteria = "safe-to-deploy"
 version = "1.19.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.encode_unicode]]
+version = "0.3.6"
+criteria = "safe-to-run"
+
 [[exemptions.equivalent]]
 version = "1.0.3"
 criteria = "safe-to-deploy"
@@ -406,6 +414,10 @@ criteria = "safe-to-deploy"
 [[exemptions.indoc]]
 version = "2.0.8"
 criteria = "safe-to-deploy"
+
+[[exemptions.insta]]
+version = "1.49.0"
+criteria = "safe-to-run"
 
 [[exemptions.instability]]
 version = "0.3.14"
@@ -866,6 +878,10 @@ criteria = "safe-to-deploy"
 [[exemptions.simd-adler32]]
 version = "0.3.10"
 criteria = "safe-to-deploy"
+
+[[exemptions.similar]]
+version = "2.2.1"
+criteria = "safe-to-run"
 
 [[exemptions.siphasher]]
 version = "1.0.4"

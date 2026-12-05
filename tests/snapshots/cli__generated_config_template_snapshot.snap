@@ -1,0 +1,37 @@
+---
+source: tests/cli.rs
+expression: template
+---
+# meetrs configuration.
+#
+# Created on first run. Edit freely. meetrs reads it at startup and only adds the
+# two chunk-limit keys below when they are missing. Environment variables such as
+# MEETRS_SILENCE_RMS override these values. A commented-out key falls back to its
+# built-in default.
+
+# How long a recording chunk may run, in seconds of continuous speech, before it
+# is closed. A chunk also closes after 2 seconds of silence, so this only limits
+# unbroken speech. Minimum 10.
+max_chunk_secs = 150
+
+# The largest a chunk's WAV may grow, in bytes. A chunk is closed before it would
+# pass this. Uploads also refuse any file over it. 99 MB keeps files under the
+# planned backend's limit. Minimum 10000000.
+max_chunk_bytes = 99000000
+
+# Below this RMS (linear, not dB) a block counts as silence. This only applies
+# when the voice-activity detector fails to load and meetrs falls back to a
+# plain volume threshold. Normal operation ignores it.
+# silence_rms = 0.02
+
+# Upload recordings to a Cloudflare R2 bucket. Every interval_secs, whatever
+# changed is sent, and a final pass runs when recording stops. Keys look like
+# <prefix><session>/<file>. The access key goes in the environment, never in
+# this file:
+#   MEETRS_R2_ACCESS_KEY_ID, MEETRS_R2_SECRET_ACCESS_KEY
+# [upload.r2]
+# enabled = false
+# account_id = "<your Cloudflare account id>"
+# bucket = "<bucket name>"
+# prefix = ""
+# interval_secs = 300

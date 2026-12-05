@@ -141,3 +141,19 @@ fn compress_with_no_sessions_succeeds() {
     assert_no_panic(&out);
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+#[test]
+fn help_text_snapshot() {
+    let home = TempDir::new().unwrap();
+    let out = meetrs(home.path()).arg("--help").output().unwrap();
+    insta::assert_snapshot!(String::from_utf8_lossy(&out.stdout));
+}
+
+#[test]
+fn generated_config_template_snapshot() {
+    let home = TempDir::new().unwrap();
+    let out = meetrs(home.path()).args(["--search", "x"]).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let template = std::fs::read_to_string(home.path().join(".meetrs/config.toml")).unwrap();
+    insta::assert_snapshot!(template);
+}

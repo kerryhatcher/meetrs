@@ -244,14 +244,69 @@ install: build
 signing-cert:
     ./scripts/signing-cert.sh
 
-# run the test suite
-test:
-    cargo test
+# GPU features to check. `--all-features` would add `cuda`, which needs the CUDA
+# SDK, so the quality gate uses vulkan on Linux and the default (Metal) on macOS.
+check_features := if os() == "linux" { "--features vulkan" } else { "" }
+# MSRV from Cargo.toml, so the recipe and the manifest cannot drift.
+msrv_version := `sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml`
 
-# fmt check + clippy, zero warnings
-lint:
+# check formatting without changing files
+fmt:
     cargo fmt --check
-    cargo clippy --all-targets -- -D warnings
+
+# format files
+fmt-fix:
+    cargo fmt
+
+# lint all targets; warnings fail
+lint:
+    cargo clippy --all-targets --locked {{check_features}} -- -D warnings
+
+# build API docs; warnings fail
+doc:
+    RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked {{check_features}}
+
+# run the tests with default features and with the GPU features, plus doctests
+test:
+    cargo nextest run --locked
+    cargo nextest run --locked {{check_features}}
+    cargo test --doc --locked
+
+# check Cargo.lock against RustSec advisories
+audit:
+    cargo audit
+
+# run the tests on the MSRV toolchain from Cargo.toml
+msrv:
+    rustup toolchain install {{msrv_version}} --profile minimal --no-self-update
+    RUSTUP_TOOLCHAIN={{msrv_version}} cargo test --locked
+
+# check licenses, bans, advisories and sources
+deny:
+    cargo deny --all-features check
+
+# scan for vulnerabilities and leaked secrets
+trivy:
+    trivy fs --scanners vuln,secret --exit-code 1 --skip-dirs target .
+
+# static analysis of the GitHub Actions workflows
+zizmor:
+    zizmor .github/workflows
+
+# check that every dependency is audited or exempted
+vet:
+    cargo vet --locked
+
+# report unsafe usage in the dependency tree (informational)
+geiger:
+    -cargo geiger
+
+# check this project against the rusty-dev standards
+bessemer:
+    bessemer
+
+# run every quality and security check; stops on the first failure
+ci: fmt lint doc test audit msrv deny trivy zizmor vet geiger bessemer
 
 # delete everything under ~/.meetrs/recordings (asks for confirmation first)
 clean-recordings:

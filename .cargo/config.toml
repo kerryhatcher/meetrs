@@ -1,0 +1,6 @@
+# Cargo 1.100+: do not select crate versions published less than a week ago,
+# so a compromised release has time to be found and yanked first.
+# Emergency override for a vetted security fix:
+#   CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update -p <crate> --precise <version>
+[registry]
+global-min-publish-age = "7 days"

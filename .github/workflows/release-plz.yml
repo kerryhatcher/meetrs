@@ -97,4 +97,4 @@ jobs:
           command: release
         env:
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
-          # No CARGO_REGISTRY_TOKEN: release-plz uses Trusted Publishing (OIDC).
+          # No registry token: release-plz uses Trusted Publishing (OIDC).

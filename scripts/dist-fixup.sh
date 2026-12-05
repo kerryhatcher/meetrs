@@ -4,6 +4,8 @@
 #   - top-level permissions read-only; jobs that write already ask for it
 #   - no `secrets: inherit` (the SBOM job needs no secrets)
 #   - the tag name reaches the plan step through env, not template expansion
+#   - custom jobs use `./` rather than `$/` (same meaning; bessemer's pin check
+#     does not recognize `$/` as a local workflow)
 set -euo pipefail
 f=.github/workflows/release.yml
 python3 - "$f" <<'PY'
@@ -22,6 +24,7 @@ for old, new in [
     ("actions/attest@v4\n", "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2\n"),
 ]:
     sub(old, new)
+s = s.replace("uses: $/.github/workflows/", "uses: ./.github/workflows/")
 sub('permissions:\n  "contents": "write"\n', 'permissions:\n  "contents": "read"\n')
 sub("    secrets: inherit\n", "")
 sub(

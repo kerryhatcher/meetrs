@@ -321,3 +321,13 @@ clean-recordings:
     read -r -p "Type 'yes' to confirm: " confirm
     [ "$confirm" = "yes" ] || { echo "aborted"; exit 1; }
     rm -rf "${dir:?}"/*
+
+# regenerate the dist release workflow after a dist-workspace.toml change, then
+# harden it (allow-dirty is lifted for the run, or dist would not rewrite it)
+dist-generate:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    sed -i 's/^allow-dirty = \["ci"\]$/#ALLOWDIRTY/' dist-workspace.toml
+    trap 'sed -i "s/^#ALLOWDIRTY$/allow-dirty = [\"ci\"]/" dist-workspace.toml' EXIT
+    dist generate
+    ./scripts/dist-fixup.sh

@@ -24,8 +24,8 @@ global-artifacts-jobs = ["./release-sbom"]
 github-custom-job-permissions = { "release-sbom" = { contents = "write", id-token = "write", attestations = "write" } }
 # release.yml is hardened after `dist generate` (action SHAs, least-privilege
 # permissions, no template expansion in run:). After any dist config change run
-# `dist generate && scripts/dist-fixup.sh`; comment out allow-dirty while
-# generating, or dist will not rewrite the file.
+# `just dist-generate`, which lifts allow-dirty for the run and then runs
+# scripts/dist-fixup.sh.
 allow-dirty = ["ci"]
 
 [dist.dependencies.apt]

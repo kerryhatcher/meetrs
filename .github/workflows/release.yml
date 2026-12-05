@@ -222,7 +222,7 @@ jobs:
     needs:
       - plan
       - build-local-artifacts
-    uses: $/.github/workflows/release-sbom.yml
+    uses: ./.github/workflows/release-sbom.yml
     with:
       plan: ${{ needs.plan.outputs.val }}
     permissions:

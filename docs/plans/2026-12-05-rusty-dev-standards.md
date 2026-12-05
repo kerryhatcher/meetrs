@@ -120,7 +120,9 @@ All items are done on the `standards` branch. `just ci` passes and
 - **heapless advisories:** nine unsound advisories via flacenc are ignored in
   `deny.toml` with reasons, to revisit by 2027-03-05.
 - **cargo vet:** 291 baseline exemptions remain (see `supply-chain/README.md`).
-- **insta snapshots:** not added; the CLI tests assert on exact output instead.
+- **insta snapshots:** the help text and the generated config template.
+- **unwrap/expect:** none left outside tests. Of the ~242, all but 15 were in
+  tests; those 15 are now non-panicking (poison recovery, saturating date math).
 - **Coverage / mutants:** `just coverage` and `just mutants` exist; no CI gate.
 
 Still to do outside the repository (see `docs/releasing.md`): the first manual

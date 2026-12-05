@@ -10,10 +10,15 @@ mod chunk;
 mod compress;
 mod config;
 mod db;
+#[expect(unsafe_code, reason = "flock(2) through libc; one documented call")]
 mod lock;
 mod model;
 mod r2;
 #[cfg(target_os = "macos")]
+#[expect(
+    unsafe_code,
+    reason = "responsibility_spawnattrs / proc_pidpath FFI; each block has a SAFETY comment"
+)]
 mod tcc;
 mod transcribe;
 mod types;
@@ -75,6 +80,10 @@ const CAPTURE_START_HINT: &str = "starting audio capture — if this is a permis
 const CAPTURE_START_HINT: &str = "starting audio capture — if PipeWire is not running, or has no default \
      sink or source, see the README section on Linux";
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "flat CLI dispatch followed by session setup; reads top to bottom"
+)]
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
 
@@ -152,7 +161,7 @@ fn main() -> Result<()> {
 
     // Built before anything is recorded. A missing credential only switches
     // uploads off, with a warning: the recording matters more than the copy.
-    let uploader = uploader_from_config()?.map(std::sync::Arc::new);
+    let uploader = uploader_from_config().map(std::sync::Arc::new);
 
     // Fail before touching the terminal, so errors are readable.
     let started = jiff::ZonedDateTime::now();
@@ -241,7 +250,7 @@ fn main() -> Result<()> {
         None => None,
     };
 
-    let outcome = ui::run(rx, &dir, info, &stop);
+    let outcome = ui::run(&rx, &dir, &info, &stop);
 
     // Always stop capture and the writer and join, even if the UI failed, so
     // the aggregate device is torn down and the current chunk closes.
@@ -375,19 +384,19 @@ fn compress_old(dirs: &[String]) -> Result<()> {
 /// from the environment. When they are missing, uploads are switched off with a
 /// warning and recording goes ahead. Problems in the config file itself are
 /// still fatal, since those are mistakes the user made in writing it.
-fn uploader_from_config() -> Result<Option<r2::Uploader>> {
+fn uploader_from_config() -> Option<r2::Uploader> {
     let cfg = &config::get().upload.r2;
     if !cfg.enabled {
-        return Ok(None);
+        return None;
     }
     let creds = match r2::Credentials::from_env() {
         Ok(creds) => creds,
         Err(e) => {
             eprintln!("meetrs: warning: R2 upload is off, recording without it ({e:#})");
-            return Ok(None);
+            return None;
         }
     };
-    Ok(Some(r2::Uploader::new(r2_target(cfg), creds)))
+    Some(r2::Uploader::new(r2_target(cfg), creds))
 }
 
 fn r2_target(cfg: &config::R2Upload) -> r2::Target {
@@ -540,6 +549,11 @@ fn reindex() -> Result<()> {
     Ok(())
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "clamped to >= 0; a duration in seconds fits u64"
+)]
 fn fmt_hms(secs: f64) -> String {
     let s = secs.max(0.0) as u64;
     format!("{:02}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
@@ -573,7 +587,7 @@ fn summarize<'a>(samples: impl Iterator<Item = &'a f32>, info: types::CaptureInf
         if *sample == 0.0 {
             continue;
         }
-        let channel = (i % channels) as u16;
+        let channel = u16::try_from(i % channels).unwrap_or(u16::MAX);
         if channel >= info.mic_channels.0 && channel <= info.mic_channels.1 {
             opening.mic_signal = true;
         } else if channel >= info.system_channels.0 && channel <= info.system_channels.1 {
@@ -744,6 +758,10 @@ const NO_FRAMES_OTHER: &str =
 /// where the tap looks entirely healthy — correct timestamps, correct cadence —
 /// and delivers pure silence. The only way to catch it is to look at the sample
 /// values, and the TUI can't be driven from a script.
+#[expect(
+    clippy::too_many_lines,
+    reason = "calibration report printed in order; splitting would scatter the output format"
+)]
 fn check() -> Result<()> {
     let (info, mut consumer) = capture::start(RING_SAMPLES)?;
     println!(
@@ -764,7 +782,7 @@ fn check() -> Result<()> {
             let (a, b) = chunk.as_slices();
             let frame: Vec<f32> = a.iter().chain(b.iter()).copied().collect();
             for (i, s) in frame.iter().enumerate().take(ch) {
-                let i = i as u16;
+                let i = u16::try_from(i).unwrap_or(u16::MAX);
                 let v = s.abs();
                 if i >= info.mic_channels.0 && i <= info.mic_channels.1 {
                     mic_sq += f64::from(s * s);
@@ -819,6 +837,10 @@ fn check() -> Result<()> {
             attribution_note(),
         );
     }
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "RMS of samples in [-1, 1] fits f32"
+    )]
     let rms = |sq: f64, n: u64| (sq / n as f64).sqrt() as f32;
     println!(
         "frames={frames} dropped={}\nmic:    rms={:.6} peak={:.6}\nsystem: rms={:.6} peak={:.6}",
@@ -878,7 +900,7 @@ fn no_callbacks_hint() -> &'static str {
      \"Client is not granted access to the tap\" = denied"
 }
 
-/// Why a capture delivered no callbacks at all, for `--check`. `PipeWire`'s
+/// Why a capture delivered no callbacks at all, for `--check`. PipeWire's
 /// streams never started, so the usual cause is the daemon or its defaults.
 #[cfg(not(target_os = "macos"))]
 fn no_callbacks_hint() -> &'static str {

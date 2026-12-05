@@ -8,6 +8,7 @@
 use anyhow::{Context, Result, anyhow};
 use sha2::{Digest, Sha256};
 use std::env;
+use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -22,7 +23,7 @@ pub const MODEL_ENV: &str = "MEETRS_MODEL";
 const FILENAME: &str = "ggml-small.en-tdrz.bin";
 const URL: &str =
     "https://huggingface.co/akashmjn/tinydiarize-whisper.cpp/resolve/main/ggml-small.en-tdrz.bin";
-/// Verified 2026-08-12: matches the git-lfs `oid` `HuggingFace`'s API reports for
+/// Verified 2026-08-12: matches the git-lfs `oid` HuggingFace's API reports for
 /// this file (487,614,184 bytes).
 ///
 /// This is the tinydiarize fine-tune of small.en, and it is the only published
@@ -33,8 +34,17 @@ const SHA256: &str = "ceac3ec06d1d98ef71aec665283564631055fd6129b79d8e1be4f9cc33
 
 /// Path to a ready-to-use Whisper model, downloading it on first run.
 /// `progress` is called with (`bytes_so_far`, `total_bytes_or_0`) during download.
-pub fn ensure(mut progress: impl FnMut(u64, u64)) -> Result<PathBuf> {
-    if let Some(over) = env::var_os(MODEL_ENV) {
+pub fn ensure(progress: impl FnMut(u64, u64)) -> Result<PathBuf> {
+    ensure_with(env::var_os(MODEL_ENV), progress)
+}
+
+/// [`ensure`] with the `MEETRS_MODEL` value passed in, so tests need not touch
+/// the process environment (`set_var` races other threads).
+fn ensure_with(
+    model_override: Option<std::ffi::OsString>,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<PathBuf> {
+    if let Some(over) = model_override {
         let path = PathBuf::from(over);
         if !path.is_file() {
             anyhow::bail!(
@@ -96,7 +106,7 @@ fn download(url: &str, dest_tmp: &Path, progress: &mut impl FnMut(u64, u64)) -> 
         File::create(dest_tmp).with_context(|| format!("creating {}", dest_tmp.display()))?;
     let mut reader = resp.body_mut().as_reader();
 
-    let mut buf = [0u8; 64 * 1024];
+    let mut buf = vec![0u8; 64 * 1024];
     let mut downloaded = 0u64;
     let mut last_report = Instant::now();
     let mut last_pct = 0u64;
@@ -130,7 +140,7 @@ fn verify(path: &Path, expected_hex: &str) -> Result<bool> {
 fn sha256_hex(path: &Path) -> Result<String> {
     let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let mut hasher = Sha256::new();
-    let mut buf = [0u8; 64 * 1024];
+    let mut buf = vec![0u8; 64 * 1024];
     loop {
         let n = file.read(&mut buf)?;
         if n == 0 {
@@ -141,8 +151,10 @@ fn sha256_hex(path: &Path) -> Result<String> {
     Ok(hasher
         .finalize()
         .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
+        .fold(String::with_capacity(64), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        }))
 }
 
 #[cfg(test)]
@@ -171,12 +183,7 @@ mod tests {
         let path = dir.join("custom.bin");
         fs::write(&path, b"not a real model").unwrap();
 
-        // ponytail: std::env::set_var is unsafe (edition 2024) because it
-        // races other threads reading the environment; fine here since tests
-        // don't touch MEETRS_MODEL concurrently.
-        unsafe { env::set_var(MODEL_ENV, &path) };
-        let got = ensure(|_, _| {});
-        unsafe { env::remove_var(MODEL_ENV) };
+        let got = ensure_with(Some(path.clone().into()), |_, _| {});
 
         assert_eq!(got.unwrap(), path);
         fs::remove_dir_all(&dir).ok();
@@ -185,9 +192,7 @@ mod tests {
     #[test]
     fn model_env_override_missing_file_errors() {
         let path = std::env::temp_dir().join("meetrs-model-does-not-exist.bin");
-        unsafe { env::set_var(MODEL_ENV, &path) };
-        let result = ensure(|_, _| {});
-        unsafe { env::remove_var(MODEL_ENV) };
+        let result = ensure_with(Some(path.into()), |_, _| {});
         assert!(result.is_err());
     }
 

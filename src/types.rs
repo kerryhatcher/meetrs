@@ -45,7 +45,7 @@ pub fn max_chunk_bytes() -> u64 {
 ///
 /// This has to sit above your room's noise floor and below speech, and that gap
 /// is hardware-specific: a measured ambient floor of 0.0105 RMS on the author's
-/// `MacBook` mic defeated the original 0.004 default entirely — every chunk stayed
+/// MacBook mic defeated the original 0.004 default entirely — every chunk stayed
 /// open forever because the room alone read as sound. Run `meetrs --check` to
 /// measure yours; it prints per-leg RMS with no audio playing.
 pub const DEFAULT_SILENCE_RMS: f32 = 0.02;
@@ -101,7 +101,10 @@ pub struct CaptureInfo {
 // Several fields are written by the writer thread and not (yet) read by the UI —
 // they exist so the recording side reports its full state rather than only what
 // today's screen happens to draw, and they all show up in `{:?}` when debugging.
-#[expect(dead_code)]
+#[expect(
+    dead_code,
+    reason = "fields are reported for Debug output before the UI reads them"
+)]
 #[derive(Debug, Clone)]
 pub enum Status {
     /// Emitted ~20x/sec for the meters.

@@ -1,5 +1,3 @@
-// ponytail: unused until main.rs wires this in — silence dead_code until then.
-
 //! Single-instance guard via `flock(2)`.
 //!
 //! Chosen over a PID file because the kernel releases an flock automatically
@@ -22,7 +20,7 @@ use std::path::{Path, PathBuf};
 pub struct InstanceLock(
     // Never read: the flock lives on this open file description, so holding the
     // File *is* holding the lock, and closing it is what releases it.
-    #[expect(dead_code)] File,
+    #[expect(dead_code, reason = "holding the File is holding the flock")] File,
 );
 
 /// Acquire the single-instance lock at `~/.meetrs/meetrs.lock`.

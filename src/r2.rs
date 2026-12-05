@@ -13,6 +13,7 @@ use crate::types::max_chunk_bytes;
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -21,7 +22,7 @@ use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
 
-/// Signing region. R2 ignores the value but `SigV4` requires one, and `auto` is
+/// Signing region. R2 ignores the value but SigV4 requires one, and `auto` is
 /// what Cloudflare's documentation uses.
 const REGION: &str = "auto";
 
@@ -406,7 +407,7 @@ pub fn spawn_periodic(
 }
 
 /// Percent-encode an object key for the URI, keeping `/` as the separator.
-/// `SigV4` requires exactly this encoding on both the request and the signature,
+/// SigV4 requires exactly this encoding on both the request and the signature,
 /// so the two must come from the same string.
 fn encode_path(key: &str) -> String {
     let mut out = String::with_capacity(key.len());
@@ -415,7 +416,9 @@ fn encode_path(key: &str) -> String {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
                 out.push(b as char);
             }
-            _ => out.push_str(&format!("%{b:02X}")),
+            _ => {
+                let _ = write!(out, "%{b:02X}");
+            }
         }
     }
     out
@@ -444,7 +447,10 @@ pub fn sign_put(
     // SigV4 wants the canonical header names sorted.
     signed.sort_by(|a, b| a.0.cmp(b.0));
 
-    let canonical_headers: String = signed.iter().map(|(n, v)| format!("{n}:{v}\n")).collect();
+    let canonical_headers = signed.iter().fold(String::new(), |mut s, (n, v)| {
+        let _ = writeln!(s, "{n}:{v}");
+        s
+    });
     let signed_names: Vec<&str> = signed.iter().map(|(n, _)| *n).collect();
     let signed_list = signed_names.join(";");
 
@@ -473,7 +479,7 @@ pub fn sign_put(
     headers
 }
 
-/// The `SigV4` signing key: four chained HMACs over the date, region and service.
+/// The SigV4 signing key: four chained HMACs over the date, region and service.
 pub fn signing_key(secret: &str, date_stamp: &str, region: &str, service: &str) -> [u8; 32] {
     let k_date = hmac_sha256(format!("AWS4{secret}").as_bytes(), date_stamp.as_bytes());
     let k_region = hmac_sha256(&k_date, region.as_bytes());
@@ -523,7 +529,12 @@ fn sha256_reader_hex(reader: &mut impl Read) -> Result<String> {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
 }
 
 /// Fail early if a value is missing or the bucket name is unusable, so the
@@ -703,7 +714,7 @@ mod periodic_tests {
         assert_eq!(first.len(), 1);
         sent.insert(first[0].0.clone(), first[0].1);
 
-        assert!(changed_files(&dir, &sent, None).unwrap().is_empty());
+        assert_eq!(changed_files(&dir, &sent, None).unwrap().len(), 0);
 
         // Different length, so the stamp differs even on a coarse clock.
         std::fs::write(dir.join("meta.json"), b"{\"a\":1}").unwrap();
@@ -778,7 +789,7 @@ mod periodic_tests {
     #[test]
     fn a_missing_root_has_no_sessions() {
         let root = std::env::temp_dir().join("meetrs-r2-no-such-root-xyz");
-        assert!(sessions_since(&root, "2026").is_empty());
+        assert_eq!(sessions_since(&root, "2026"), Vec::<PathBuf>::new());
     }
 }
 

@@ -1,10 +1,10 @@
 //! Silence-driven chunking and WAV writing.
 //!
 //! CONTRACT (do not change):
-//!   pub struct `StopFlag`; impl `StopFlag` { fn `new()` -> Self; fn stop(&self); fn stopped(&self) -> bool; }
+//!   `pub struct StopFlag; impl StopFlag { fn new() -> Self; fn stop(&self); fn stopped(&self) -> bool; }`
 //!   impl Clone for `StopFlag`
-//!   pub struct Summary { pub chunks: u32, pub total: `std::time::Duration`, pub sessions: Vec<PathBuf> }
-//!   pub fn run(consumer, info, dir, tx: `mpsc::Sender`<Status>, jobs: `mpsc::Sender`<Job>, stop: `StopFlag`) -> Result<Summary>
+//!   `pub struct Summary { pub chunks: u32, pub total: std::time::Duration, pub sessions: Vec<PathBuf> }`
+//!   `pub fn run(consumer, info, dir, tx: mpsc::Sender<Status>, jobs: mpsc::Sender<Job>, stop: StopFlag) -> Result<Summary>`
 
 use crate::types::{
     CaptureInfo, IDLE_ROLLOVER, Job, MIN_CHUNK, SILENCE_TO_CUT, Status, max_chunk, max_chunk_bytes,
@@ -150,7 +150,7 @@ impl Chunker {
     #[cfg(test)]
     /// Frames actually expected to land on disk for the chunk about to close:
     /// speech plus a bounded trailing-silence tail (mirrors the hold-buffer
-    /// trim in `run`). This is what MIN_CHUNK should be compared against.
+    /// trim in `run`). This is what `MIN_CHUNK` should be compared against.
     fn kept_frames(&self, tail_keep_frames: u64) -> u64 {
         self.speech_frames + self.silence_frames.min(tail_keep_frames)
     }
@@ -312,7 +312,12 @@ pub fn run(
 /// the next session starts when speech is next detected. It is started by speech
 /// rather than by the clock so that quiet stretches (overnight, a meeting that
 /// never began) leave no empty sessions behind.
-#[expect(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    clippy::needless_pass_by_value,
+    reason = "the recorder thread entry point: owns its channels and stop flag for the thread's lifetime, and keeps the state machine in one place"
+)]
 fn record(
     mut consumer: rtrb::Consumer<f32>,
     info: CaptureInfo,
@@ -717,7 +722,9 @@ fn write_samples(oc: &mut OpenChunk, samples: &[f32]) -> Result<()> {
 
 fn push_preroll(preroll: &mut Vec<f32>, batch: &[f32], ch: usize, cap_frames: u64) {
     preroll.extend_from_slice(batch);
-    let cap_samples = cap_frames as usize * ch;
+    let cap_samples = usize::try_from(cap_frames)
+        .unwrap_or(usize::MAX)
+        .saturating_mul(ch);
     if preroll.len() > cap_samples {
         let drop = preroll.len() - cap_samples;
         preroll.drain(0..drop);
@@ -839,6 +846,10 @@ impl LevelAcc {
         self.mic_peak = self.mic_peak.max(mic_peak);
         self.n += 1;
     }
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "RMS of samples in [-1, 1] fits f32; the f64 sum only avoids accumulation error"
+    )]
     fn take(&mut self) -> (f32, f32, f32, f32) {
         let n = f64::from(self.n.max(1));
         let out = (
@@ -853,6 +864,10 @@ impl LevelAcc {
 }
 
 /// Compute RMS/peak for the system leg and mic leg from an interleaved f32 buffer.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "RMS of samples in [-1, 1] fits f32; the f64 sum only avoids accumulation error"
+)]
 fn compute_levels(buf: &[f32], ch: usize, info: &CaptureInfo) -> (f32, f32, f32, f32) {
     let frames = buf.len() / ch;
     let mut sys_sq = 0f64;
@@ -903,12 +918,22 @@ mod tests {
     const SR: u32 = 48_000;
 
     fn silent_frames(c: &mut Chunker, secs: f64) -> Option<Cut> {
-        let frames = (SR as f64 * secs) as u64;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "test helper: secs is a small positive literal"
+        )]
+        let frames = (f64::from(SR) * secs) as u64;
         c.feed(false, frames)
     }
 
     fn loud_frames(c: &mut Chunker, secs: f64) -> Option<Cut> {
-        let frames = (SR as f64 * secs) as u64;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "test helper: secs is a small positive literal"
+        )]
+        let frames = (f64::from(SR) * secs) as u64;
         c.feed(true, frames)
     }
 
@@ -1009,7 +1034,7 @@ mod tests {
 
     /// Enough quiet batches that the chunker (2s of silence) closes the chunk.
     const CUT: usize = 25;
-    /// Enough speech batches to clear MIN_CHUNK (750ms) and keep the chunk.
+    /// Enough speech batches to clear `MIN_CHUNK` (750ms) and keep the chunk.
     const KEPT: usize = 10;
 
     struct Recorded {
@@ -1180,7 +1205,7 @@ mod tests {
         assert!(r.statuses.iter().any(
             |s| matches!(s, Status::Warning(m) if m.contains("still recording") && m.contains("disk full"))
         ));
-        assert!(rolled_to(&r).is_empty());
+        assert_eq!(rolled_to(&r), Vec::<String>::new());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1310,7 +1335,7 @@ mod tests {
         assert!(loud_frames(&mut c, 0.1).is_none()); // 100ms of speech
         let cut = silent_frames(&mut c, 2.5);
         assert_eq!(cut, Some(Cut::Silence));
-        let tail_keep_frames = (SR as u64 * 300) / 1000;
+        let tail_keep_frames = (u64::from(SR) * 300) / 1000;
         let duration = c.frames_to_duration(c.kept_frames(tail_keep_frames));
         assert!(
             duration < MIN_CHUNK,

@@ -1,7 +1,7 @@
 //! Ratatui terminal UI.
 //!
 //! CONTRACT (do not change):
-//!   pub fn run(rx: `mpsc::Receiver`<Status>, dir: &Path, info: `CaptureInfo`, stop: &`StopFlag`) -> Result<()>
+//!   `pub fn run(rx: mpsc::Receiver<Status>, dir: &Path, info: CaptureInfo, stop: &StopFlag) -> Result<()>`
 //!
 //! Owns the terminal: enters raw mode + alternate screen, runs the event loop
 //! until the user quits or `stop` is set, and restores the terminal on EVERY
@@ -46,6 +46,11 @@ fn to_dbfs(rms: f32) -> f32 {
 }
 
 /// Maps a dBFS value to a 0..=100 gauge percent against the [`FLOOR_DB`, 0] range.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "clamped to 0..=1 and scaled to 0..=100"
+)]
 fn db_to_percent(db: f32) -> u16 {
     (((db - FLOOR_DB) / -FLOOR_DB).clamp(0.0, 1.0) * 100.0).round() as u16
 }
@@ -251,7 +256,7 @@ impl App {
     }
 }
 
-pub fn run(rx: Receiver<Status>, dir: &Path, _info: CaptureInfo, stop: &StopFlag) -> Result<()> {
+pub fn run(rx: &Receiver<Status>, dir: &Path, _info: &CaptureInfo, stop: &StopFlag) -> Result<()> {
     // ratatui::init() installs a panic hook that restores the terminal before
     // unwinding, and try_restore() below is idempotent (safe to call even if
     // already restored) — no need to hand-roll either.
@@ -259,7 +264,7 @@ pub fn run(rx: Receiver<Status>, dir: &Path, _info: CaptureInfo, stop: &StopFlag
     let mut app = App::new();
     app.session_dir = dir.display().to_string();
 
-    let result = event_loop(&mut terminal, &mut app, &rx, stop);
+    let result = event_loop(&mut terminal, &mut app, rx, stop);
 
     ratatui::try_restore()?;
     result
@@ -598,7 +603,7 @@ mod tests {
         for i in 0..TRANSCRIPT_HISTORY + 10 {
             app.apply(
                 Status::Transcript {
-                    index: i as u32,
+                    index: u32::try_from(i).unwrap_or(u32::MAX),
                     lines: vec![format!("line {i}")],
                 },
                 now,

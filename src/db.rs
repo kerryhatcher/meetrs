@@ -85,7 +85,7 @@ fn migrate(conn: &mut Connection) -> Result<()> {
     // the same fresh database at once (the writer and transcriber threads do
     // exactly that) only one runs the DDL. The loser blocks on busy_timeout, then
     // re-reads user_version *inside* the transaction and finds the schema already
-    // built. Reading user_version outside the transaction is the race: both see 0.
+    // built. Reading `user_version` outside the transaction is the race: both see 0.
     // IF NOT EXISTS below is a second belt for a database created by an older build.
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -305,7 +305,7 @@ impl Db {
                 file,
                 duration_secs,
                 offset_secs,
-                bytes as i64
+                i64::try_from(bytes).unwrap_or(i64::MAX)
             ],
         )?;
         Ok(())
@@ -373,17 +373,20 @@ impl Db {
              ORDER BY s.started_at DESC, c.idx ASC, seg.start_secs ASC
              LIMIT ?2",
         )?;
-        let rows = stmt.query_map(params![query, limit as i64], |r| {
-            Ok(Hit {
-                session_dir: r.get(0)?,
-                started_at: r.get(1)?,
-                chunk_index: r.get(2)?,
-                leg: r.get(3)?,
-                start_secs: r.get(4)?,
-                snippet: r.get(5)?,
-                turn: r.get(6)?,
-            })
-        });
+        let rows = stmt.query_map(
+            params![query, i64::try_from(limit).unwrap_or(i64::MAX)],
+            |r| {
+                Ok(Hit {
+                    session_dir: r.get(0)?,
+                    started_at: r.get(1)?,
+                    chunk_index: r.get(2)?,
+                    leg: r.get(3)?,
+                    start_secs: r.get(4)?,
+                    snippet: r.get(5)?,
+                    turn: r.get(6)?,
+                })
+            },
+        );
         let rows = match rows {
             Ok(r) => r,
             Err(e) => bail!("invalid search query {query:?}: {e}"),
@@ -403,9 +406,8 @@ impl Db {
     pub fn rebuild(&mut self) -> Result<usize> {
         let base = recordings_dir()?;
         let mut indexed = 0usize;
-        let entries = match std::fs::read_dir(&base) {
-            Ok(e) => e,
-            Err(_) => return Ok(0), // no recordings yet: nothing to rebuild
+        let Ok(entries) = std::fs::read_dir(&base) else {
+            return Ok(0); // no recordings yet: nothing to rebuild
         };
         for entry in entries.flatten() {
             let dir = entry.path();
@@ -520,7 +522,7 @@ struct RebuildSegment {
 mod tests {
 
     /// Regression: the writer and transcriber threads open the same fresh
-    /// database simultaneously. Reading user_version outside a write transaction
+    /// database simultaneously. Reading `user_version` outside a write transaction
     /// let both see 0, both run the DDL, and the loser died with
     /// "table sessions already exists" — which silently disabled indexing for
     /// whichever thread lost. Sequential opens never catch this.

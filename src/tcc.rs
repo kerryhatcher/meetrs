@@ -186,7 +186,7 @@ fn spawn_err(what: &str, rc: c_int) -> anyhow::Error {
 /// report. Purely diagnostic: it turns "the callback never ran" into the name of
 /// the application actually being asked for permission.
 pub fn foreign_responsible_process() -> Option<(libc::pid_t, PathBuf)> {
-    let me = std::process::id() as libc::pid_t;
+    let me = libc::pid_t::try_from(std::process::id()).ok()?;
     // SAFETY: pid in, pid out; no pointers involved.
     let responsible = unsafe { responsibility_get_pid_responsible_for_pid(me) };
     if responsible <= 0 || responsible == me {
@@ -198,15 +198,13 @@ pub fn foreign_responsible_process() -> Option<(libc::pid_t, PathBuf)> {
 
 fn process_path(pid: libc::pid_t) -> Option<PathBuf> {
     /// `PROC_PIDPATHINFO_MAXSIZE`, which `libc` does not re-export.
-    const MAX_PATH: usize = 4096;
-    let mut buf = vec![0u8; MAX_PATH];
+    const MAX_PATH: u32 = 4096;
+    let mut buf = vec![0u8; MAX_PATH as usize];
     // SAFETY: proc_pidpath writes at most `buf.len()` bytes into `buf` and
     // returns how many it wrote.
-    let written = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
-    if written <= 0 {
-        return None;
-    }
-    buf.truncate(written as usize);
+    let written = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), MAX_PATH) };
+    let written = usize::try_from(written).ok().filter(|&n| n > 0)?;
+    buf.truncate(written);
     Some(PathBuf::from(OsString::from_vec(buf)))
 }
 

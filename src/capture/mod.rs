@@ -5,9 +5,13 @@
 //! names a backend directly.
 //!
 //! - macOS: `macos.rs`, Core Audio process tap + aggregate device.
-//! - everything else: `linux.rs`, `PipeWire` (mic + default sink monitor).
+//! - everything else: `linux.rs`, PipeWire (mic + default sink monitor).
 
 #[cfg(target_os = "macos")]
+#[expect(
+    unsafe_code,
+    reason = "Core Audio process tap and IOProc FFI; each block has a SAFETY comment"
+)]
 mod macos;
 #[cfg(target_os = "macos")]
 #[allow(unused_imports)] // named only via io_stats()'s return type; kept as public API
@@ -25,7 +29,10 @@ pub fn take_stream_fault() -> Option<String> {
 #[cfg(not(target_os = "macos"))]
 mod linux;
 #[cfg(not(target_os = "macos"))]
-#[expect(unused_imports)] // named only via io_stats()'s return type; kept as public API
+#[expect(
+    unused_imports,
+    reason = "named only via io_stats()'s return type; kept as public API"
+)]
 pub use linux::IoStats;
 #[cfg(not(target_os = "macos"))]
 pub use linux::{dropped_samples, io_stats, start, stop, take_stream_fault};

@@ -113,9 +113,8 @@ pub fn run(dir: &Path, warn: &mut dyn FnMut(String)) -> Result<Savings> {
 /// an empty list rather than an error when there are no recordings yet.
 pub fn sessions() -> Result<Vec<PathBuf>> {
     let base = crate::types::recordings_dir()?;
-    let entries = match std::fs::read_dir(&base) {
-        Ok(e) => e,
-        Err(_) => return Ok(Vec::new()),
+    let Ok(entries) = std::fs::read_dir(&base) else {
+        return Ok(Vec::new());
     };
     let mut dirs: Vec<PathBuf> = entries
         .flatten()
@@ -243,6 +242,10 @@ fn read_float_wav(path: &Path) -> Result<(u16, u32, Vec<f32>)> {
 
 /// Float -> 24-bit signed PCM. This is the one lossy step: NaN and out-of-range
 /// samples are clamped to [-1.0, 1.0] (NaN becomes 0), then scaled and rounded.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "clamped to [-1, 1] then scaled to 24-bit full scale, which fits i32"
+)]
 fn quantize(samples: &[f32]) -> Vec<i32> {
     samples
         .iter()
@@ -628,7 +631,7 @@ mod tests {
         let savings = run(&dir, &mut |w| warnings.push(w)).unwrap();
         assert_eq!(savings, Savings::default());
         assert_eq!(savings.percent_saved(), 0.0);
-        assert!(warnings.is_empty());
+        assert_eq!(warnings, Vec::<String>::new());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

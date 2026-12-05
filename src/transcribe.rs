@@ -2,7 +2,7 @@
 //! soon as they land, so transcription of chunk N overlaps recording of chunk N+1.
 //!
 //! CONTRACT (do not change):
-//!   pub fn run(rx: `mpsc::Receiver`<Job>, model: `PathBuf`, tx: `mpsc::Sender`<Status>) -> Result<()>
+//!   `pub fn run(rx: mpsc::Receiver<Job>, model: PathBuf, tx: mpsc::Sender<Status>) -> Result<()>`
 //!
 //! A job's session directory is the parent of its chunk file, so the worker
 //! follows the writer across the midnight rollover without being told.
@@ -16,6 +16,7 @@ use rubato::audioadapter_buffers::owned::InterleavedOwned;
 use rubato::{Async, FixedAsync, Resampler, SincInterpolationParameters};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -196,7 +197,7 @@ fn whisper_threads() -> i32 {
     // Leave at least one core for the audio callback + writer thread — an
     // overrun there is far worse than transcription running a bit slower.
     let cores = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
-    cores.saturating_sub(1).max(1) as i32
+    i32::try_from(cores.saturating_sub(1).max(1)).unwrap_or(i32::MAX)
 }
 
 fn full_params(tdrz: bool) -> FullParams<'static, 'static> {
@@ -236,7 +237,7 @@ fn transcribe_leg(
         .context("running whisper full()")?;
 
     let n = state.full_n_segments();
-    let mut raws = Vec::with_capacity(n as usize);
+    let mut raws = Vec::with_capacity(usize::try_from(n).unwrap_or(0));
     for i in 0..n {
         let Some(seg) = state.get_segment(i) else {
             continue;
@@ -328,6 +329,10 @@ fn polish(spell: &SpellChecker, sentences: &SentenceNormalizer, text: &str) -> S
     sentences.proof(&spell.correct(text))
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "segment times are seconds into a chunk, far inside i64 milliseconds"
+)]
 fn fmt_timestamp(secs: f64) -> String {
     let total_ms = (secs * 1000.0).round() as i64;
     let h = total_ms / 3_600_000;
@@ -362,6 +367,11 @@ fn session_for<'a>(current: &'a mut Option<SessionState>, job: &Job) -> &'a mut 
     current.as_mut().expect("set just above")
 }
 
+#[expect(
+    clippy::too_many_lines,
+    clippy::needless_pass_by_value,
+    reason = "transcriber thread entry point: owns its channels and model path for the thread's lifetime"
+)]
 pub fn run(rx: Receiver<Job>, model: PathBuf, tx: Sender<Status>) -> Result<()> {
     // Own connection for this thread (WAL makes that safe). Best-effort: the
     // chunk-NNN.json files are authoritative, so a DB failure costs the index,
@@ -472,9 +482,7 @@ pub fn run(rx: Receiver<Job>, model: PathBuf, tx: Sender<Status>) -> Result<()> 
                     let ts = fmt_timestamp(seg.start_secs);
                     let who = speaker_label(seg.leg, seg.turn);
                     let text = polish(&spell, &sentences, &seg.text);
-                    state
-                        .transcript_md
-                        .push_str(&format!("**[{ts}] {who}:** {text}\n\n"));
+                    let _ = write!(state.transcript_md, "**[{ts}] {who}:** {text}\n\n");
                     lines.push(format!("[{ts}] {who}: {text}"));
                 }
                 if !lines.is_empty() {
@@ -570,7 +578,7 @@ mod tests {
             .push_str("yesterday\n");
         let state = session_for(&mut current, &job_in("/rec/day2", 0));
         assert_eq!(state.dir, PathBuf::from("/rec/day2"));
-        assert!(state.transcript_md.is_empty());
+        assert_eq!(state.transcript_md, "");
         assert!(state.meta.is_none());
     }
 
@@ -595,13 +603,16 @@ mod tests {
         let input: Vec<f32> = (0..4800).map(|i| (i as f32 * 0.01).sin()).collect();
         let out = resample_to_whisper_rate(&input, 48_000).unwrap();
         let expected = input.len() / 3;
-        let diff = (out.len() as i64 - expected as i64).unsigned_abs();
+        let diff = out.len().abs_diff(expected);
         assert!(diff < 8, "expected ~{expected} frames, got {}", out.len());
     }
 
     #[test]
     fn resample_empty_input_is_empty_output() {
-        assert!(resample_to_whisper_rate(&[], 48_000).unwrap().is_empty());
+        assert_eq!(
+            resample_to_whisper_rate(&[], 48_000).unwrap(),
+            Vec::<f32>::new()
+        );
     }
 
     #[test]
@@ -802,7 +813,7 @@ mod tests {
 
     /// Not run by `cargo test`: needs the 465 MiB model and gitignored fixture
     /// audio. Run it deliberately:
-    ///   cargo test --release fixture_chunk -- --ignored --nocapture
+    ///   `cargo test --release fixture_chunk -- --ignored --nocapture`
     /// The assertions catch wiring bugs; the printed transcript is for a human
     /// to judge whether the turn boundaries land in sensible places.
     #[test]
@@ -884,7 +895,7 @@ mod tests {
                     && want_leg == leg
                 {
                     assert!(
-                        distinct.len() as u32 >= want_min,
+                        u32::try_from(distinct.len()).unwrap_or(u32::MAX) >= want_min,
                         "chunk-{index:03} {leg} expected >= {want_min} distinct turns, got {}",
                         distinct.len()
                     );
@@ -896,9 +907,11 @@ mod tests {
     /// Not run by `cargo test`. Times the same `transcribe_leg` path the worker
     /// uses on a clip the caller supplies, transcribing it as both legs the way
     /// `process_job` does for a stereo chunk:
-    ///   MEETRS_MODEL=/path/ggml-small.en-tdrz.bin MEETRS_BENCH_WAV=/path/clip.wav \
-    ///   MEETRS_BENCH_OUT=/path/transcript.txt cargo test --release \
-    ///     bench_whisper_clip -- --ignored --nocapture
+    /// ```text
+    /// MEETRS_MODEL=/path/ggml-small.en-tdrz.bin MEETRS_BENCH_WAV=/path/clip.wav \
+    /// MEETRS_BENCH_OUT=/path/transcript.txt cargo test --release \
+    ///   bench_whisper_clip -- --ignored --nocapture
+    /// ```
     /// The WAV must be 16-bit mono 16 kHz. RTF is wall time over clip duration
     /// for one full pass, which is what the worker pays per chunk.
     #[test]
@@ -916,7 +929,7 @@ mod tests {
         assert_eq!((spec.channels, spec.sample_rate), (1, 16_000));
         let samples: Vec<f32> = reader
             .samples::<i16>()
-            .map(|s| s.unwrap() as f32 / 32768.0)
+            .map(|s| f32::from(s.unwrap()) / 32768.0)
             .collect();
         let audio_secs = samples.len() as f64 / 16_000.0;
 

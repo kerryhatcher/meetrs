@@ -9,8 +9,8 @@
 //! inversion, mandatory dispatch queue, tap-only-aggregate zero-samples risk).
 //!
 //! CONTRACT (do not change):
-//!   pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)>
-//!   pub fn stop()
+//!   `pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)>`
+//!   `pub fn stop()`
 
 use std::cell::UnsafeCell;
 use std::ffi::c_void;
@@ -58,23 +58,24 @@ type IoBlockDyn = dyn Fn(
     NonNull<AudioTimeStamp>,
 );
 
-// ponytail: RcBlock<F> has no Send/Sync impls (raw pointer inside). We never
+/// Holds the IOProc block's retain until `stop()`.
+///
+/// `RcBlock`'s Drop impl is the whole reason to hold it; nothing reads out of
+/// the tuple field.
+struct SendBlock(
+    #[expect(dead_code, reason = "held only for its Drop (the block release)")] RcBlock<IoBlockDyn>,
+);
+// SAFETY: RcBlock<F> has no Send/Sync impls (raw pointer inside). We never
 // call it ourselves -- Core Audio does, via the pointer handed to
-// AudioDeviceCreateIOProcIDWithBlock -- we only hold it here so the retain
-// stays alive until stop(), which may run on a different thread than
-// start(). That retain/release is atomic at the ObjC-runtime level, so
-// asserting Send+Sync for that sole use is sound.
-// `RcBlock`'s Drop impl is the whole reason to hold it; nothing reads out of
-// the tuple field.
-#[allow(dead_code)]
-struct SendBlock(RcBlock<IoBlockDyn>);
+// AudioDeviceCreateIOProcIDWithBlock -- we only hold it so the retain stays
+// alive until stop(), which may run on a different thread than start(). That
+// retain/release is atomic at the ObjC-runtime level, so moving or sharing the
+// handle across threads for that sole use is sound.
 unsafe impl Send for SendBlock {}
+// SAFETY: see the Send impl above; no method of the block is ever called
+// through a shared reference.
 unsafe impl Sync for SendBlock {}
 
-// `stop()` is unreachable dead code until main.rs/ui.rs wire up shutdown
-// (those are still todo!() stubs owned by other agents) -- until then the
-// dead_code analyzer also can't see `State`'s fields as "read" inside it.
-#[allow(dead_code)]
 struct State {
     tap_id: AudioObjectID,
     aggregate_id: AudioObjectID,
@@ -155,6 +156,9 @@ impl Drop for Guard {
         if self.disarmed {
             return;
         }
+        // SAFETY: each ID was returned by the matching Core Audio create call in
+        // start() and has not been destroyed (the guard is disarmed once State
+        // takes ownership). The calls take plain integer IDs, no pointers.
         unsafe {
             if let Some((agg, proc_id)) = self.io_proc {
                 AudioDeviceStop(agg, proc_id);
@@ -178,7 +182,7 @@ pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> 
     }
 
     // --- tap: global, excluding our own process (no self-feedback) ---
-    let our_pid = std::process::id() as i32;
+    let our_pid = i32::try_from(std::process::id())?;
     let our_process_object: AudioObjectID = get_property(
         kAudioObjectSystemObject as AudioObjectID,
         kAudioHardwarePropertyTranslatePIDToProcessObject,
@@ -205,13 +209,18 @@ pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> 
     // Do NOT touch isExclusive: the convenience initializer already set it
     // correctly, and flipping it inverts to "tap only the excluded PIDs",
     // which with an empty list is "tap nothing" while still returning noErr.
+    // SAFETY: plain property setters on a fully initialized CATapDescription.
     unsafe {
         tap_desc.setPrivate(true);
         tap_desc.setMuteBehavior(CATapMuteBehavior::Unmuted);
     }
+    // SAFETY: getters on a fully initialized CATapDescription; UUID() always
+    // returns a valid NSUUID.
     let tap_uid = unsafe { tap_desc.UUID().UUIDString() }.to_string();
 
     let mut tap_id: AudioObjectID = 0;
+    // SAFETY: `tap_desc` is a valid description and `tap_id` a valid out
+    // pointer to an AudioObjectID for the duration of the call.
     let status = unsafe { AudioHardwareCreateProcessTap(Some(&tap_desc), &mut tap_id) };
     check(status, "AudioHardwareCreateProcessTap")?;
     let mut guard = Guard {
@@ -286,6 +295,8 @@ pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> 
     );
 
     let mut aggregate_id: AudioObjectID = 0;
+    // SAFETY: `top_dict` is a valid CFDictionary built above and
+    // `aggregate_id` a valid out pointer for the duration of the call.
     let status = unsafe {
         AudioHardwareCreateAggregateDevice(top_dict.as_ref(), NonNull::from(&mut aggregate_id))
     };
@@ -352,13 +363,14 @@ pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> 
     if mic_channels_total == 0 {
         return Err(anyhow!("aggregate device reports zero mic channels"));
     }
-    let channels = total_channels as u16;
+    let channels = u16::try_from(total_channels)?;
+    let mic_channels_total = u16::try_from(mic_channels_total)?;
 
     let info = CaptureInfo {
         channels,
         sample_rate: SAMPLE_RATE,
-        mic_channels: (0, mic_channels_total as u16 - 1),
-        system_channels: (mic_channels_total as u16, channels - 1),
+        mic_channels: (0, mic_channels_total - 1),
+        system_channels: (mic_channels_total, channels - 1),
     };
 
     EXPECTED_N_BUFFERS.store(stream_channels.len() as u64, Ordering::Relaxed);
@@ -383,6 +395,8 @@ pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> 
                 // dispatch-queue thread hops), so this is never aliased.
                 let producer = unsafe { &mut *producer_cell.get() };
                 IOPROC_CALLS.fetch_add(1, Ordering::Relaxed);
+                // SAFETY: Core Audio passes a valid AudioBufferList that stays
+                // alive for the duration of this callback.
                 let list = unsafe { in_data.as_ref() };
                 let n_buffers = list.mNumberBuffers as usize;
                 LAST_N_BUFFERS.store(n_buffers as u64, Ordering::Relaxed);
@@ -403,6 +417,8 @@ pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> 
                 let mut min_frames = usize::MAX;
                 let mut max_frames = 0usize;
                 for (i, &ch) in stream_channels.iter().enumerate() {
+                    // SAFETY: i < stream_channels.len() == mNumberBuffers
+                    // (checked above), so bufs.add(i) is inside the list.
                     let buf = unsafe { &*bufs.add(i) };
                     let frames = if ch == 0 || buf.mData.is_null() {
                         0
@@ -431,9 +447,15 @@ pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> 
                         if ch == 0 {
                             continue;
                         }
+                        // SAFETY: i < mNumberBuffers, as in the frame count
+                        // loop above.
                         let buf = unsafe { &*bufs.add(i) };
-                        let data = buf.mData as *const f32;
+                        let data = buf.mData.cast::<f32>().cast_const();
                         for c in 0..ch {
+                            // SAFETY: mData is non-null whenever min_frames > 0
+                            // (a null buffer counts as 0 frames), and
+                            // frame < min_frames <= mDataByteSize / (ch * 4),
+                            // so the index is inside the buffer's packed f32s.
                             let sample = unsafe { *data.add(frame * ch + c) };
                             if producer.push(sample).is_err() {
                                 DROPPED_SAMPLES.fetch_add(1, Ordering::Relaxed);
@@ -448,9 +470,12 @@ pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> 
     // Mandatory on macOS 26: a nil dispatch queue silently no-ops the IOProc.
     let queue = DispatchQueue::new("com.meetrs.tap-ioproc", DispatchQueueAttr::SERIAL);
     let block_ptr: objc2_core_audio::AudioDeviceIOBlock =
-        (&*io_block as *const DynBlock<IoBlockDyn>) as *mut _;
+        std::ptr::from_ref::<DynBlock<IoBlockDyn>>(&*io_block).cast_mut();
 
     let mut io_proc_id: AudioDeviceIOProcID = None;
+    // SAFETY: `io_proc_id` is a valid out pointer, `queue` a live serial
+    // queue, and `block_ptr` points to `io_block`, which State keeps alive
+    // until stop() destroys the IOProc.
     let status = unsafe {
         AudioDeviceCreateIOProcIDWithBlock(
             NonNull::from(&mut io_proc_id),
@@ -470,6 +495,7 @@ pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> 
     }
     guard.io_proc = Some((aggregate_id, io_proc_id));
 
+    // SAFETY: both IDs were just created above and are still alive.
     let status = unsafe { AudioDeviceStart(aggregate_id, io_proc_id) };
     check(status, "AudioDeviceStart")?;
 
@@ -492,6 +518,9 @@ fn discover_input_streams(device_id: AudioObjectID) -> Result<Vec<AudioObjectID>
         mElement: kAudioObjectPropertyElementMain,
     };
     let mut size: u32 = 0;
+    // SAFETY: `address` and `size` are valid for the duration of the call; a
+    // zero qualifier size with a null qualifier pointer is the documented
+    // "no qualifier" form.
     let status = unsafe {
         AudioObjectGetPropertyDataSize(
             device_id,
@@ -511,6 +540,8 @@ fn discover_input_streams(device_id: AudioObjectID) -> Result<Vec<AudioObjectID>
         return Ok(ids);
     }
     let mut io_size = size;
+    // SAFETY: `ids` holds exactly `size` bytes of AudioObjectIDs, and
+    // `io_size` tells Core Audio that capacity.
     let status = unsafe {
         AudioObjectGetPropertyData(
             device_id,
@@ -518,7 +549,7 @@ fn discover_input_streams(device_id: AudioObjectID) -> Result<Vec<AudioObjectID>
             0,
             std::ptr::null(),
             NonNull::from(&mut io_size),
-            NonNull::new(ids.as_mut_ptr() as *mut c_void).unwrap(),
+            NonNull::new(ids.as_mut_ptr().cast::<c_void>()).unwrap(),
         )
     };
     check(
@@ -528,13 +559,12 @@ fn discover_input_streams(device_id: AudioObjectID) -> Result<Vec<AudioObjectID>
     Ok(ids)
 }
 
-// Contract fn -- not yet called from main.rs/ui.rs (shutdown wiring owned by
-// other agents), hence dead_code until that lands.
-#[allow(dead_code)]
 pub fn stop() {
     let Some(cell) = STATE.get() else { return };
     let mut guard = cell.lock().unwrap();
     let Some(state) = guard.take() else { return };
+    // SAFETY: the IDs came from start() and are destroyed exactly once: State
+    // was just taken out of the mutex, so no second stop() can see them.
     unsafe {
         AudioDeviceStop(state.aggregate_id, state.io_proc_id);
         AudioDeviceDestroyIOProcID(state.aggregate_id, state.io_proc_id);
@@ -566,7 +596,7 @@ fn validate_stream_format(format: &AudioStreamBasicDescription) -> Result<()> {
             format.mBitsPerChannel
         ));
     }
-    if format.mSampleRate.round() as u32 != SAMPLE_RATE {
+    if format.mSampleRate.round() != f64::from(SAMPLE_RATE) {
         return Err(anyhow!(
             "input stream negotiated {} Hz, need exactly {} Hz -- refusing to silently resample",
             format.mSampleRate,
@@ -583,8 +613,8 @@ fn device_uid_string(device_id: AudioObjectID) -> Result<String> {
         kAudioObjectPropertyScopeGlobal,
         None,
     )?;
-    let ptr = NonNull::new(ptr as *mut CFString)
-        .ok_or_else(|| anyhow!("device UID property returned null"))?;
+    let ptr =
+        NonNull::new(ptr.cast_mut()).ok_or_else(|| anyhow!("device UID property returned null"))?;
     // SAFETY: AudioObjectGetPropertyData follows the "copy" rule for CF
     // properties -- the caller owns the returned object and must release it.
     let uid: CFRetained<CFString> = unsafe { CFRetained::from_raw(ptr) };
@@ -610,12 +640,15 @@ fn get_property<T>(
         mScope: scope,
         mElement: kAudioObjectPropertyElementMain,
     };
-    let mut size = size_of::<T>() as u32;
+    let expected = u32::try_from(size_of::<T>())?;
+    let mut size = expected;
     let mut value: MaybeUninit<T> = MaybeUninit::uninit();
     let (q_size, q_ptr) = match qualifier {
-        Some(bytes) => (bytes.len() as u32, bytes.as_ptr() as *const c_void),
+        Some(bytes) => (u32::try_from(bytes.len())?, bytes.as_ptr().cast::<c_void>()),
         None => (0u32, std::ptr::null()),
     };
+    // SAFETY: `value` has room for exactly `size` bytes, the qualifier slice
+    // (if any) outlives the call, and `address`/`size` are valid pointers.
     let status = unsafe {
         AudioObjectGetPropertyData(
             object_id,
@@ -623,10 +656,17 @@ fn get_property<T>(
             q_size,
             q_ptr,
             NonNull::from(&mut size),
-            NonNull::new(value.as_mut_ptr() as *mut c_void).unwrap(),
+            NonNull::new(value.as_mut_ptr().cast::<c_void>()).unwrap(),
         )
     };
     check(status, "AudioObjectGetPropertyData")?;
+    if size != expected {
+        return Err(anyhow!(
+            "AudioObjectGetPropertyData wrote {size} bytes, expected {expected}"
+        ));
+    }
+    // SAFETY: the call succeeded and wrote all `expected` bytes of `T` (checked
+    // just above), and T is a plain C type with no invalid bit patterns.
     Ok(unsafe { value.assume_init() })
 }
 
@@ -637,7 +677,7 @@ fn check(status: i32, what: &str) -> Result<()> {
     if status == 0 {
         return Ok(());
     }
-    let bytes = (status as u32).to_be_bytes();
+    let bytes = status.to_be_bytes();
     let printable = bytes.iter().all(|&b| (0x20..=0x7e).contains(&b));
     let code = if printable {
         format!("'{}'", bytes.iter().map(|&b| b as char).collect::<String>())

@@ -125,8 +125,15 @@ All items are done on the `standards` branch. `just ci` passes and
   tests; those 15 are now non-panicking (poison recovery, saturating date math).
 - **Coverage / mutants:** `just coverage` and `just mutants` exist; no CI gate.
 
-Still to do outside the repository (see `docs/releasing.md`): the first manual
-`cargo publish`, Trusted Publishing, the `release` environment, the release
-GitHub App, rulesets and security settings. The macOS-only code
-(`src/capture/macos.rs`, `src/tcc.rs`) cannot be linted on Linux; its first
-check is the macOS lint job in CI.
+Done with `gh` (PR #7): squash-only merges with the PR title, the `release`
+environment (`main` and `v*` tags), a `main` ruleset (PR, one review and Code
+Owner review, the `ci-success`, `pr-title` and security checks, no force push
+or deletion; admins can bypass for a solo maintainer), a `v*` tag ruleset
+(admins only), private vulnerability reporting, and secret scanning with push
+protection. CI passes on Linux and macOS, so the macOS-only code is now
+linted and tested.
+
+Still to do by the maintainer (see `docs/releasing.md`): the first manual
+`cargo publish`, crates.io Trusted Publishing, the release GitHub App (its
+`RELEASE_APP_CLIENT_ID` variable and `RELEASE_APP_PRIVATE_KEY` secret, and a
+bypass entry in the `v*` tag ruleset), and turning on code scanning.

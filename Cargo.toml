@@ -35,7 +35,7 @@ claxon = "0.4.3"
 # restoration for the human-readable transcript. Zero transitive deps, no models,
 # no network. https://github.com/kerryhatcher/crustytts
 crustytts-core = "0.3.4"
-crustytts-sentence = "0.3.4"
+crustytts-sentence = "0.4.0"
 # default-features = false: the embedded word list + edit-distance correction is
 # all we want. The default `full` feature adds symspell/spellbook/nlprule (each
 # needs dictionary files at runtime) and ollama (reqwest, +254 crates, network).

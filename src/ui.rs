@@ -1,7 +1,7 @@
 //! Ratatui terminal UI.
 //!
 //! CONTRACT (do not change):
-//!   pub fn run(rx: mpsc::Receiver<Status>, dir: &Path, info: CaptureInfo, stop: &StopFlag) -> Result<()>
+//!   `pub fn run(rx: mpsc::Receiver<Status>, dir: &Path, info: CaptureInfo, stop: &StopFlag) -> Result<()>`
 //!
 //! Owns the terminal: enters raw mode + alternate screen, runs the event loop
 //! until the user quits or `stop` is set, and restores the terminal on EVERY
@@ -45,7 +45,12 @@ fn to_dbfs(rms: f32) -> f32 {
     }
 }
 
-/// Maps a dBFS value to a 0..=100 gauge percent against the [FLOOR_DB, 0] range.
+/// Maps a dBFS value to a 0..=100 gauge percent against the [`FLOOR_DB`, 0] range.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "clamped to 0..=1 and scaled to 0..=100"
+)]
 fn db_to_percent(db: f32) -> u16 {
     (((db - FLOOR_DB) / -FLOOR_DB).clamp(0.0, 1.0) * 100.0).round() as u16
 }
@@ -81,7 +86,7 @@ impl Peak {
         }
     }
 
-    /// Linearly decay the held value to zero over PEAK_HOLD, then reset.
+    /// Linearly decay the held value to zero over `PEAK_HOLD`, then reset.
     fn decayed(&mut self, now: Instant) -> f32 {
         match self.set_at {
             Some(t) => {
@@ -174,10 +179,10 @@ impl App {
                 bytes,
                 ..
             } => {
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| path.display().to_string());
+                let name = path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |n| n.to_string_lossy().into_owned(),
+                );
                 self.chunks.push_front(ClosedChunk {
                     name,
                     duration,
@@ -251,7 +256,7 @@ impl App {
     }
 }
 
-pub fn run(rx: Receiver<Status>, dir: &Path, _info: CaptureInfo, stop: &StopFlag) -> Result<()> {
+pub fn run(rx: &Receiver<Status>, dir: &Path, _info: &CaptureInfo, stop: &StopFlag) -> Result<()> {
     // ratatui::init() installs a panic hook that restores the terminal before
     // unwinding, and try_restore() below is idempotent (safe to call even if
     // already restored) — no need to hand-roll either.
@@ -259,7 +264,7 @@ pub fn run(rx: Receiver<Status>, dir: &Path, _info: CaptureInfo, stop: &StopFlag
     let mut app = App::new();
     app.session_dir = dir.display().to_string();
 
-    let result = event_loop(&mut terminal, &mut app, &rx, stop);
+    let result = event_loop(&mut terminal, &mut app, rx, stop);
 
     ratatui::try_restore()?;
     result
@@ -449,7 +454,7 @@ fn draw_warning(frame: &mut Frame, area: Rect, app: &App) {
     );
 }
 
-/// Chunks on the left, live transcript on the right. Below MIN_SPLIT_WIDTH two
+/// Chunks on the left, live transcript on the right. Below `MIN_SPLIT_WIDTH` two
 /// bordered columns leave too few usable characters for either to be readable,
 /// so the transcript takes the whole pane — it's the half worth reading.
 const MIN_SPLIT_WIDTH: u16 = 60;
@@ -497,7 +502,7 @@ fn draw_chunks(frame: &mut Frame, area: Rect, app: &App) {
         })
         .collect();
     let mut items = items;
-    for t in app.transcribed.iter() {
+    for t in &app.transcribed {
         items.push(ListItem::new(format!("  ↳ {t}")));
     }
     let list = List::new(items).block(
@@ -598,7 +603,7 @@ mod tests {
         for i in 0..TRANSCRIPT_HISTORY + 10 {
             app.apply(
                 Status::Transcript {
-                    index: i as u32,
+                    index: u32::try_from(i).unwrap_or(u32::MAX),
                     lines: vec![format!("line {i}")],
                 },
                 now,
@@ -607,5 +612,25 @@ mod tests {
         assert_eq!(app.transcript.len(), TRANSCRIPT_HISTORY);
         // The oldest lines are the ones dropped.
         assert_eq!(app.transcript.front().unwrap(), "line 209");
+    }
+}
+
+#[cfg(test)]
+mod proptests {
+    use super::db_to_percent;
+    use proptest::prelude::*;
+
+    proptest! {
+        /// Any level, including NaN and infinities, maps into the gauge range.
+        #[test]
+        fn db_to_percent_stays_in_gauge_range(db in proptest::num::f32::ANY) {
+            prop_assert!(db_to_percent(db) <= 100);
+        }
+
+        #[test]
+        fn db_to_percent_is_monotonic(a in -200.0f32..20.0, b in -200.0f32..20.0) {
+            let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+            prop_assert!(db_to_percent(lo) <= db_to_percent(hi));
+        }
     }
 }

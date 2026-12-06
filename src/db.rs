@@ -62,7 +62,7 @@ fn set_pragmas(conn: &Connection) -> Result<()> {
 
 /// Switch to WAL, retrying while another connection holds the file. SQLite does
 /// not always apply `busy_timeout` to a journal-mode change, so a second opener
-/// can get SQLITE_BUSY straight away. Retry until the same deadline a statement
+/// can get `SQLITE_BUSY` straight away. Retry until the same deadline a statement
 /// would have had.
 fn set_wal(conn: &Connection) -> Result<()> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -85,13 +85,13 @@ fn migrate(conn: &mut Connection) -> Result<()> {
     // the same fresh database at once (the writer and transcriber threads do
     // exactly that) only one runs the DDL. The loser blocks on busy_timeout, then
     // re-reads user_version *inside* the transaction and finds the schema already
-    // built. Reading user_version outside the transaction is the race: both see 0.
+    // built. Reading `user_version` outside the transaction is the race: both see 0.
     // IF NOT EXISTS below is a second belt for a database created by an older build.
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version < 1 {
         tx.execute_batch(
-            r#"
+            r"
             CREATE TABLE IF NOT EXISTS sessions (
                 id           INTEGER PRIMARY KEY,
                 dir          TEXT NOT NULL UNIQUE,
@@ -154,7 +154,7 @@ fn migrate(conn: &mut Connection) -> Result<()> {
             END;
 
             PRAGMA user_version = 1;
-            "#,
+            ",
         )?;
     }
     if version < 2 {
@@ -165,10 +165,10 @@ fn migrate(conn: &mut Connection) -> Result<()> {
         // segments_fts is external-content over `text` alone and the triggers
         // only reference rowid/text, so none of them are affected.
         tx.execute_batch(
-            r#"
+            r"
             ALTER TABLE segments ADD COLUMN turn INTEGER;
             PRAGMA user_version = 2;
-            "#,
+            ",
         )?;
     }
     tx.commit()?;
@@ -192,7 +192,7 @@ pub struct Hit {
     pub leg: String,
     pub turn: Option<u32>,
     pub start_secs: f64,
-    /// FTS5 snippet() with the matched terms marked.
+    /// FTS5 `snippet()` with the matched terms marked.
     pub snippet: String,
 }
 
@@ -305,7 +305,7 @@ impl Db {
                 file,
                 duration_secs,
                 offset_secs,
-                bytes as i64
+                i64::try_from(bytes).unwrap_or(i64::MAX)
             ],
         )?;
         Ok(())
@@ -373,17 +373,20 @@ impl Db {
              ORDER BY s.started_at DESC, c.idx ASC, seg.start_secs ASC
              LIMIT ?2",
         )?;
-        let rows = stmt.query_map(params![query, limit as i64], |r| {
-            Ok(Hit {
-                session_dir: r.get(0)?,
-                started_at: r.get(1)?,
-                chunk_index: r.get(2)?,
-                leg: r.get(3)?,
-                start_secs: r.get(4)?,
-                snippet: r.get(5)?,
-                turn: r.get(6)?,
-            })
-        });
+        let rows = stmt.query_map(
+            params![query, i64::try_from(limit).unwrap_or(i64::MAX)],
+            |r| {
+                Ok(Hit {
+                    session_dir: r.get(0)?,
+                    started_at: r.get(1)?,
+                    chunk_index: r.get(2)?,
+                    leg: r.get(3)?,
+                    start_secs: r.get(4)?,
+                    snippet: r.get(5)?,
+                    turn: r.get(6)?,
+                })
+            },
+        );
         let rows = match rows {
             Ok(r) => r,
             Err(e) => bail!("invalid search query {query:?}: {e}"),
@@ -403,9 +406,8 @@ impl Db {
     pub fn rebuild(&mut self) -> Result<usize> {
         let base = recordings_dir()?;
         let mut indexed = 0usize;
-        let entries = match std::fs::read_dir(&base) {
-            Ok(e) => e,
-            Err(_) => return Ok(0), // no recordings yet: nothing to rebuild
+        let Ok(entries) = std::fs::read_dir(&base) else {
+            return Ok(0); // no recordings yet: nothing to rebuild
         };
         for entry in entries.flatten() {
             let dir = entry.path();
@@ -433,9 +435,7 @@ impl Db {
             }
 
             for mc in &meta.chunks {
-                let bytes = std::fs::metadata(dir.join(&mc.file))
-                    .map(|m| m.len())
-                    .unwrap_or(0);
+                let bytes = std::fs::metadata(dir.join(&mc.file)).map_or(0, |m| m.len());
                 if self
                     .record_chunk(
                         &dir,
@@ -522,7 +522,7 @@ struct RebuildSegment {
 mod tests {
 
     /// Regression: the writer and transcriber threads open the same fresh
-    /// database simultaneously. Reading user_version outside a write transaction
+    /// database simultaneously. Reading `user_version` outside a write transaction
     /// let both see 0, both run the DDL, and the loser died with
     /// "table sessions already exists" — which silently disabled indexing for
     /// whichever thread lost. Sequential opens never catch this.

@@ -31,3 +31,19 @@ fixtures/
 # meeting content, not project docs.
 /*-transcript.md
 /*-town-hall.md
+
+# Rust compiler crash reports
+rustc-ice-*.txt
+
+# Coverage output
+lcov.info
+
+# bessemer reports
+bessemer.sarif
+bessemer.md
+
+# Personal Claude Code settings
+.claude/settings.local.json
+
+# Coverage profiles from instrumented child processes
+*.profraw

@@ -33,8 +33,8 @@
 //!     bound to the sink and source that were default at `start()`.
 //!
 //! CONTRACT (do not change):
-//!   pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)>
-//!   pub fn stop()
+//!   `pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)>`
+//!   `pub fn stop()`
 
 use std::cell::{Cell, RefCell};
 use std::io::Cursor;
@@ -88,6 +88,10 @@ static LAST_N_DATAS: AtomicU64 = AtomicU64::new(0);
 /// not running, delivers none, which is different from delivering silence.
 static SYS_CALLBACKS: AtomicU64 = AtomicU64::new(0);
 /// Timer ticks to wait before deciding the system stream never delivered audio.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a timeout of seconds over a tick of milliseconds is a small count"
+)]
 const SYS_SILENCE_CHECK_TICKS: u32 = (STARTUP_TIMEOUT.as_millis() / MIXER_TICK.as_millis()) as u32;
 /// The first failure a stream reports after startup, such as the device being
 /// unplugged. Startup failures fail `start()` instead. The other leg keeps
@@ -281,17 +285,17 @@ impl Startup {
 
     /// An error before startup completes fails `start()`. After that it is a
     /// runtime fault for the writer to report.
-    fn error(&self, leg: &str, detail: String) {
+    fn error(&self, leg: &str, detail: &str) {
         if self.ready.borrow().is_some() {
             self.fail(format!("{leg} stream failed: {detail}"));
         } else {
-            record_fault(leg, &detail);
+            record_fault(leg, detail);
         }
     }
 
     fn on_state(&self, leg: &str, bit: u8, state: &StreamState) {
         match state {
-            StreamState::Error(e) => self.error(leg, e.to_string()),
+            StreamState::Error(e) => self.error(leg, e),
             // Once a stream has streamed, dropping back to unconnected means
             // PipeWire has lost its link, for example the device was unplugged.
             StreamState::Unconnected if self.streaming.get() & bit != 0 => {
@@ -393,6 +397,11 @@ fn on_process(stream: &Stream, leg: &mut LegData) {
 
 /// Everything that lives on the PipeWire thread. Built and dropped there, since
 /// PipeWire objects are not `Send`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one PipeWire main loop: streams, listeners and the mixer share its lifetime"
+)]
+#[expect(clippy::similar_names, reason = "mic_/sys_ pairs mirror each other")]
 fn run_loop(
     ready: mpsc::Sender<Result<(), String>>,
     quit: pw::channel::Receiver<()>,
@@ -551,8 +560,8 @@ fn run_loop(
         .register()
         .map_err(|e| anyhow!("registering the system-audio stream listener: {e}"))?;
 
-    let mic_bytes = format_param(MIC_CHANNELS as u32)?;
-    let sys_bytes = format_param(SYS_CHANNELS as u32)?;
+    let mic_bytes = format_param(u32::try_from(MIC_CHANNELS)?)?;
+    let sys_bytes = format_param(u32::try_from(SYS_CHANNELS)?)?;
     let mic_pod = Pod::from_bytes(&mic_bytes).ok_or_else(|| anyhow!("bad mic format pod"))?;
     let sys_pod = Pod::from_bytes(&sys_bytes).ok_or_else(|| anyhow!("bad system format pod"))?;
     let flags = StreamFlags::AUTOCONNECT | StreamFlags::MAP_BUFFERS | StreamFlags::RT_PROCESS;
@@ -651,12 +660,16 @@ fn teardown(running: Running) {
 
 pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> {
     let state_cell = STATE.get_or_init(|| Mutex::new(None));
-    let mut state_guard = state_cell.lock().unwrap();
+    let mut state_guard = state_cell
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if state_guard.is_some() {
         bail!("capture already started; call stop() first");
     }
 
-    *STREAM_FAULT.lock().unwrap() = None;
+    *STREAM_FAULT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     let (out_prod, out_cons) = rtrb::RingBuffer::<f32>::new(ring_samples);
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
     let (quit_tx, quit_rx) = pw::channel::channel::<()>();
@@ -694,6 +707,7 @@ pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> 
     }
 
     let info = CaptureInfo {
+        #[expect(clippy::cast_possible_truncation, reason = "OUT_CHANNELS is 2")]
         channels: OUT_CHANNELS as u16,
         sample_rate: SAMPLE_RATE,
         mic_channels: (0, 0),
@@ -705,7 +719,10 @@ pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> 
 
 pub fn stop() {
     let Some(cell) = STATE.get() else { return };
-    let running = cell.lock().unwrap().take();
+    let running = cell
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
     if let Some(running) = running {
         teardown(running);
     }
@@ -768,7 +785,7 @@ mod tests {
         let (mic, sys) = legs(&[1.0], &[5.0]);
         let mut m = Mixer::new(mic, sys, out(64), TOL);
         assert_eq!(m.tick(), 0);
-        assert!(m.out.samples.is_empty());
+        assert_eq!(m.out.samples, Vec::<f32>::new());
         // The second sample arrives, and the frame completes.
         m.sys.push_back(6.0);
         m.tick();
@@ -782,7 +799,7 @@ mod tests {
         let (mic, sys) = legs(&[1.0, 2.0, 3.0], &[]);
         let mut m = Mixer::new(mic, sys, out(64), TOL);
         assert_eq!(m.tick(), 0);
-        assert!(m.out.samples.is_empty());
+        assert_eq!(m.out.samples, Vec::<f32>::new());
         assert_eq!(m.mic.len(), 3);
     }
 
@@ -864,7 +881,7 @@ mod tests {
         let (mic, sys) = legs(&[], &[]);
         let mut m = Mixer::new(mic, sys, out(64), TOL);
         assert_eq!(m.tick(), 0);
-        assert!(m.out.samples.is_empty());
+        assert_eq!(m.out.samples, Vec::<f32>::new());
     }
 
     #[test]

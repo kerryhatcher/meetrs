@@ -1,0 +1,12 @@
+# release-plz.toml
+[workspace]
+changelog_update = true
+dependencies_update = false     # Dependabot updates external dependencies.
+git_release_enable = true       # Create a GitHub release when the job publishes the tag.
+git_release_draft = true        # dist uploads the binaries and SBOM, then publishes it.
+pr_labels = ["release"]
+# Open release pull requests for features, fixes, and incompatible changes (type!:).
+# Other commits enter the changelog.
+release_commits = "^((feat|fix)[(!:]|[a-z]+(\\([^)]*\\))?!:)"
+semver_check = false            # meetrs is an application: no public API to check.
+git_tag_name = "v{{ version }}"

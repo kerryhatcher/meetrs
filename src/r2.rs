@@ -13,6 +13,7 @@ use crate::types::max_chunk_bytes;
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -27,7 +28,7 @@ const REGION: &str = "auto";
 
 /// A single PUT of a whole chunk. Generous, because a slow uplink on a long
 /// session's final file should not be cut off mid-transfer.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const REQUEST_TIMEOUT: Duration = Duration::from_mins(30);
 
 pub const ACCESS_KEY_ENV: &str = "MEETRS_R2_ACCESS_KEY_ID";
 pub const SECRET_KEY_ENV: &str = "MEETRS_R2_SECRET_ACCESS_KEY";
@@ -136,14 +137,7 @@ pub type Sent = HashMap<PathBuf, Stamp>;
 
 impl Uploader {
     pub fn new(target: Target, creds: Credentials) -> Self {
-        // Same reason as model.rs: ureq 3 defaults to Rustls even when only
-        // native-tls is compiled in, and panics at request time.
         let agent = ureq::Agent::config_builder()
-            .tls_config(
-                ureq::tls::TlsConfig::builder()
-                    .provider(ureq::tls::TlsProvider::NativeTls)
-                    .build(),
-            )
             .timeout_global(Some(REQUEST_TIMEOUT))
             .build()
             .into();
@@ -420,9 +414,11 @@ fn encode_path(key: &str) -> String {
     for &b in key.as_bytes() {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
-                out.push(b as char)
+                out.push(b as char);
             }
-            _ => out.push_str(&format!("%{b:02X}")),
+            _ => {
+                let _ = write!(out, "%{b:02X}");
+            }
         }
     }
     out
@@ -451,7 +447,10 @@ pub fn sign_put(
     // SigV4 wants the canonical header names sorted.
     signed.sort_by(|a, b| a.0.cmp(b.0));
 
-    let canonical_headers: String = signed.iter().map(|(n, v)| format!("{n}:{v}\n")).collect();
+    let canonical_headers = signed.iter().fold(String::new(), |mut s, (n, v)| {
+        let _ = writeln!(s, "{n}:{v}");
+        s
+    });
     let signed_names: Vec<&str> = signed.iter().map(|(n, _)| *n).collect();
     let signed_list = signed_names.join(";");
 
@@ -530,7 +529,12 @@ fn sha256_reader_hex(reader: &mut impl Read) -> Result<String> {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
 }
 
 /// Fail early if a value is missing or the bucket name is unusable, so the
@@ -710,7 +714,7 @@ mod periodic_tests {
         assert_eq!(first.len(), 1);
         sent.insert(first[0].0.clone(), first[0].1);
 
-        assert!(changed_files(&dir, &sent, None).unwrap().is_empty());
+        assert_eq!(changed_files(&dir, &sent, None).unwrap().len(), 0);
 
         // Different length, so the stamp differs even on a coarse clock.
         std::fs::write(dir.join("meta.json"), b"{\"a\":1}").unwrap();
@@ -785,7 +789,7 @@ mod periodic_tests {
     #[test]
     fn a_missing_root_has_no_sessions() {
         let root = std::env::temp_dir().join("meetrs-r2-no-such-root-xyz");
-        assert!(sessions_since(&root, "2026").is_empty());
+        assert_eq!(sessions_since(&root, "2026"), Vec::<PathBuf>::new());
     }
 }
 
@@ -826,5 +830,41 @@ mod size_limit_tests {
         assert_eq!(second.len(), 1);
         assert!(!sent.contains_key(&big));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod proptests {
+    use super::encode_path;
+    use proptest::prelude::*;
+
+    fn decode(s: &str) -> Vec<u8> {
+        let b = s.as_bytes();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'%' {
+                let hex = std::str::from_utf8(&b[i + 1..i + 3]).unwrap();
+                out.push(u8::from_str_radix(hex, 16).unwrap());
+                i += 3;
+            } else {
+                out.push(b[i]);
+                i += 1;
+            }
+        }
+        out
+    }
+
+    proptest! {
+        /// Only RFC 3986 unreserved bytes, `/` and `%XX` escapes come out, and
+        /// decoding gives back the original key byte for byte.
+        #[test]
+        fn encode_path_is_unreserved_and_round_trips(key in any::<String>()) {
+            let enc = encode_path(&key);
+            prop_assert!(enc.bytes().all(|b| b.is_ascii_alphanumeric()
+                || matches!(b, b'-' | b'_' | b'.' | b'~' | b'/' | b'%')
+                || b.is_ascii_hexdigit()));
+            prop_assert_eq!(decode(&enc), key.as_bytes());
+        }
     }
 }

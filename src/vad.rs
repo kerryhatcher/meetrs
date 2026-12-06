@@ -103,13 +103,13 @@ impl Vad {
 
         let mic_iter = (0..frames).map(|f| {
             let base = f * ch;
-            (buf[base + m0] + buf[base + m1]) * 0.5
+            f32::midpoint(buf[base + m0], buf[base + m1])
         });
         let mic = self.mic.feed_mono48(mic_iter);
 
         let sys_iter = (0..frames).map(|f| {
             let base = f * ch;
-            (buf[base + s0] + buf[base + s1]) * 0.5
+            f32::midpoint(buf[base + s0], buf[base + s1])
         });
         let sys = self.sys.feed_mono48(sys_iter);
 

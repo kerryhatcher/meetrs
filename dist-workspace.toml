@@ -1,0 +1,36 @@
+[workspace]
+members = ["cargo:."]
+
+# Config for 'dist'
+[dist]
+cargo-dist-version = "0.34.0"
+ci = "github"
+# release-plz creates the draft release; dist uploads to it and publishes it.
+create-release = false
+installers = ["shell"]
+# Linux only, glibc not musl: PipeWire is a system library loaded at run time.
+# No macOS archive: a bare binary cannot get system-audio consent (TCC needs the
+# signed .app from scripts/bundle.sh), so macOS installs from source with
+# `just install`. No Windows: meetrs has no capture backend for it.
+targets = ["x86_64-unknown-linux-gnu"]
+cargo-auditable = true
+github-attestations = true
+github-attestations-phase = "host"
+github-release = "host"
+install-path = "CARGO_HOME"
+install-updater = false
+# SBOM, its checksum and its attestation, uploaded before the host job publishes.
+global-artifacts-jobs = ["./release-sbom"]
+github-custom-job-permissions = { "release-sbom" = { contents = "write", id-token = "write", attestations = "write" } }
+# release.yml is hardened after `dist generate` (action SHAs, least-privilege
+# permissions, no template expansion in run:). After any dist config change run
+# `just dist-generate`, which lifts allow-dirty for the run and then runs
+# scripts/dist-fixup.sh.
+allow-dirty = ["ci"]
+
+[dist.dependencies.apt]
+cmake = "*"
+clang = "*"
+libclang-dev = "*"
+libpipewire-0.3-dev = "*"
+pkg-config = "*"

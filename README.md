@@ -55,13 +55,17 @@ Build dependencies (Fedora package names):
 
 ```sh
 sudo dnf install clang clang-devel cmake gcc gcc-c++ pkgconf-pkg-config \
-  openssl-devel pipewire-devel
+  pipewire-devel
 ```
 
 - `clang`, `clang-devel`: `bindgen` generates the PipeWire and whisper.cpp bindings.
-- `cmake`, `gcc`, `gcc-c++`: whisper.cpp is compiled from source.
+- `cmake`, `gcc`, `gcc-c++`: whisper.cpp and aws-lc (the TLS crypto provider)
+  are compiled from source.
 - `pkgconf-pkg-config`, `pipewire-devel`: PipeWire is found through pkg-config.
-- `openssl-devel`: TLS (for the model download) goes through OpenSSL.
+
+TLS (model download, R2 upload) uses rustls with bundled root certificates, so
+no OpenSSL or system TLS library is needed.
+
 GPU backends are optional. Without one, whisper.cpp runs on the CPU and nothing
 GPU-related is needed to build.
 
@@ -158,6 +162,13 @@ Vulkan run drops the name), and each backend gives the same output run to run.
 If no Vulkan driver is available (`VK_ICD_FILENAMES=/nonexistent` simulates this),
 whisper.cpp logs `no GPU found` and transcribes on the CPU. In that run the RTF was
 0.44, and the run still succeeded.
+
+## Minimum supported Rust version
+
+meetrs builds with Rust 1.98 or later (`rust-version` in `Cargo.toml`). As an
+application it tracks recent stable: the MSRV stays within two releases of the
+latest stable (N-2, about three months), and CI tests it. An MSRV bump is a
+minor-version change and lands in its own commit.
 
 ## Transcription model
 
@@ -396,4 +407,13 @@ yourself.
 
 ## License
 
-MIT
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or <https://www.apache.org/licenses/LICENSE-2.0>)
+- MIT license ([LICENSE-MIT](LICENSE-MIT) or <https://opensource.org/licenses/MIT>)
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted
+for inclusion in the work by you, as defined in the Apache-2.0 license, shall be
+dual licensed as above, without any additional terms or conditions.

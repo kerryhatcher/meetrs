@@ -2,10 +2,38 @@
 # .github/workflows/security.yml). Advisories, licenses, bans and sources.
 
 [graph]
+# The platforms meetrs ships for. Windows is not one: there is no capture
+# backend for it.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+]
 all-features = true
 
+[output]
+feature-depth = 1
+
 [advisories]
-# No ignores. Every advisory in the graph is either fixed or absent.
+unmaintained = "workspace"
+unsound = "all"
+yanked = "deny"
+# An ignore needs a reason and a revisit date (YYYY-MM-DD) in it.
+#
+# heapless 0.8 comes only from flacenc 0.5.1, the latest release, which uses
+# nothing from heapless but heapless::Vec of f32/f64/i32. Revisit when
+# flacenc moves to heapless >= 0.9.4.
+ignore = [
+    { id = "RUSTSEC-2026-0577", reason = "unwinding through Drop of T: flacenc stores only f32/f64/i32 (no Drop), and release builds abort on panic; revisit by 2027-03-05" },
+    { id = "RUSTSEC-2026-0574", reason = "heapless BinaryHeap FindMutView: not used by flacenc, which uses only heapless::Vec; revisit by 2027-03-05" },
+    { id = "RUSTSEC-2026-0575", reason = "heapless Spsc: not used by flacenc, which uses only heapless::Vec; revisit by 2027-03-05" },
+    { id = "RUSTSEC-2026-0576", reason = "heapless IndexMap: not used by flacenc, which uses only heapless::Vec; revisit by 2027-03-05" },
+    { id = "RUSTSEC-2026-0578", reason = "heapless SortedLinkedList: not used by flacenc, which uses only heapless::Vec; revisit by 2027-03-05" },
+    { id = "RUSTSEC-2026-0579", reason = "heapless Deque: not used by flacenc, which uses only heapless::Vec; revisit by 2027-03-05" },
+    { id = "RUSTSEC-2026-0580", reason = "heapless Treiber stack (pool): not used by flacenc, which uses only heapless::Vec; revisit by 2027-03-05" },
+    { id = "RUSTSEC-2026-0581", reason = "heapless Deque: not used by flacenc, which uses only heapless::Vec; revisit by 2027-03-05" },
+    { id = "RUSTSEC-2026-0582", reason = "heapless IndexMap: not used by flacenc, which uses only heapless::Vec; revisit by 2027-03-05" },
+]
 
 [licenses]
 # Every license present in the dependency graph today. Adding one is a
@@ -23,15 +51,32 @@ allow = [
     "Unlicense",
     "Zlib",
 ]
-confidence-threshold = 0.9
+confidence-threshold = 0.93
+
+[licenses.private]
+ignore = false
 
 [bans]
 # Duplicate versions are common in this graph (for example syn, hashbrown), so
 # they are reported but do not fail the check.
 multiple-versions = "warn"
 wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+# TLS is rustls. Keep OpenSSL out of the graph.
+deny = [
+    { crate = "openssl-sys", use-instead = "rustls" },
+]
 
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+
+[bans.std-replacements]
+scope = "workspace"
+
+[sources.allow-org]
+github = []
+gitlab = []
+bitbucket = []

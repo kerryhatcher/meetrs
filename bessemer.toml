@@ -1,0 +1,4 @@
+# bessemer: rusty-dev maturity gate. CI runs `bessemer` with no level flag, so
+# this file sets the target.
+target-level = 3
+fail-on = "error"

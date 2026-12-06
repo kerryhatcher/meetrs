@@ -1,0 +1,24 @@
+---
+source: tests/cli.rs
+expression: "String::from_utf8_lossy(&out.stdout)"
+---
+meetrs: terminal meeting recorder. Captures microphone and system audio in
+chunks, and transcribes each chunk locally.
+
+usage:
+  meetrs                        record until you quit (Ctrl-C or q)
+  meetrs --search <query>       full-text search across every transcript
+  meetrs --reindex              rebuild the search index from the files on disk
+  meetrs --upload [dir...]      send sessions to R2 now (default: every session)
+  meetrs --compress [dir...]    compress older sessions to FLAC
+  meetrs --check                measure input levels to choose a silence threshold
+  meetrs -h, --help             show this help
+  meetrs -V, --version          show the version
+
+files:
+  ~/.meetrs/config.toml         settings, created on first run
+  ~/.meetrs/recordings/         one directory per session
+  ~/.meetrs/meetrs.db           search index (derived, rebuildable)
+
+R2 uploads read their credentials from MEETRS_R2_ACCESS_KEY_ID and
+MEETRS_R2_SECRET_ACCESS_KEY. `just run` and `just upload` load them from SOPS.

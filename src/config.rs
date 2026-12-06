@@ -164,7 +164,7 @@ fn load_or_create(path: &Path) -> Result<Config> {
     match std::fs::read_to_string(path) {
         Ok(text) => {
             let cfg = parse(&text, path)?;
-            add_missing_keys(path, &text, cfg)
+            Ok(add_missing_keys(path, &text, cfg))
         }
         Err(e) if e.kind() == ErrorKind::NotFound => {
             create_template(path)?;
@@ -179,7 +179,7 @@ fn load_or_create(path: &Path) -> Result<Config> {
 /// level, before the first `[table]` header, because TOML would otherwise file
 /// them under that table. The edited text is parsed before anything is written,
 /// so a file that would not load is left untouched.
-fn add_missing_keys(path: &Path, text: &str, cfg: Config) -> Result<Config> {
+fn add_missing_keys(path: &Path, text: &str, cfg: Config) -> Config {
     let mut add = String::new();
     if !defines_key(text, "max_chunk_secs") {
         add.push_str(MAX_CHUNK_SECS_BLOCK);
@@ -191,7 +191,7 @@ fn add_missing_keys(path: &Path, text: &str, cfg: Config) -> Result<Config> {
         add.push_str(MAX_CHUNK_BYTES_BLOCK);
     }
     if add.is_empty() {
-        return Ok(cfg);
+        return cfg;
     }
 
     let combined = insert_top_level(text, &add);
@@ -200,18 +200,18 @@ fn add_missing_keys(path: &Path, text: &str, cfg: Config) -> Result<Config> {
             "meetrs: warning: could not add chunk settings to {}: the file would not parse after the edit",
             path.display()
         );
-        return Ok(cfg);
+        return cfg;
     };
 
     match write_atomic(path, &combined) {
-        Ok(()) => Ok(updated),
+        Ok(()) => updated,
         // Read-only or in use: meetrs still runs, with the same values in effect.
         Err(e) => {
             eprintln!(
                 "meetrs: warning: could not add chunk settings to {}: {e:#}",
                 path.display()
             );
-            Ok(updated)
+            updated
         }
     }
 }

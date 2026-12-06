@@ -30,8 +30,7 @@ pub const DEFAULT_MAX_CHUNK_BYTES: u64 = 99_000_000;
 pub fn max_chunk() -> Duration {
     crate::config::get()
         .max_chunk_secs
-        .map(Duration::from_secs_f64)
-        .unwrap_or(DEFAULT_MAX_CHUNK)
+        .map_or(DEFAULT_MAX_CHUNK, Duration::from_secs_f64)
 }
 
 /// The size limit for a chunk's WAV, and for any file the uploader sends. Config
@@ -76,7 +75,7 @@ pub fn silence_threshold() -> f32 {
 /// This much time with no speech on either leg ends the session; the next
 /// speech starts a new one. Measured on the wall clock, so a laptop that slept
 /// through the gap counts too.
-pub const IDLE_ROLLOVER: Duration = Duration::from_secs(30 * 60);
+pub const IDLE_ROLLOVER: Duration = Duration::from_mins(30);
 
 /// A chunk shorter than this is discarded rather than written — a stray cough
 /// between two long pauses isn't worth a file.
@@ -102,7 +101,10 @@ pub struct CaptureInfo {
 // Several fields are written by the writer thread and not (yet) read by the UI —
 // they exist so the recording side reports its full state rather than only what
 // today's screen happens to draw, and they all show up in `{:?}` when debugging.
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "fields are reported for Debug output before the UI reads them"
+)]
 #[derive(Debug, Clone)]
 pub enum Status {
     /// Emitted ~20x/sec for the meters.
@@ -121,7 +123,7 @@ pub enum Status {
         duration: Duration,
         bytes: u64,
     },
-    /// A chunk was closed and then discarded for being under MIN_CHUNK.
+    /// A chunk was closed and then discarded for being under `MIN_CHUNK`.
     ChunkDiscarded { index: u32, duration: Duration },
     /// Silence-detector state changed. Drives the "listening / paused" indicator.
     Silence { in_silence: bool },
@@ -152,7 +154,7 @@ pub enum Status {
         words: usize,
     },
     /// Polished transcript lines for one chunk, already formatted for display
-    /// (`[hh:mm:ss] leg: text`). Sent alongside TranscribeDone so the UI can
+    /// (`[hh:mm:ss] leg: text`). Sent alongside `TranscribeDone` so the UI can
     /// stream the words themselves, not just the throughput stats.
     Transcript { index: u32, lines: Vec<String> },
     /// Transcription failed for one chunk. Never fatal — the audio is already
@@ -195,10 +197,10 @@ fn local_midnight(date: jiff::civil::Date) -> jiff::ZonedDateTime {
 }
 
 fn midnight_in(date: jiff::civil::Date, tz: jiff::tz::TimeZone) -> jiff::ZonedDateTime {
-    date.to_zoned_datetime(tz)
-        .expect("a local midnight exists within the supported range")
-        .start_of_day()
-        .expect("the start of a local day exists")
+    // Fails only at the edge of jiff's range (year 9999); saturate there.
+    date.to_zoned_datetime(tz.clone())
+        .and_then(|z| z.start_of_day())
+        .unwrap_or_else(|_| jiff::Timestamp::MAX.to_zoned_datetime(tz))
 }
 
 /// The first local midnight strictly after `t`. A recording still going after
@@ -206,9 +208,8 @@ fn midnight_in(date: jiff::civil::Date, tz: jiff::tz::TimeZone) -> jiff::ZonedDa
 /// logged on its own.
 pub fn next_midnight(t: &jiff::ZonedDateTime) -> jiff::ZonedDateTime {
     local_midnight(
-        t.date()
-            .tomorrow()
-            .expect("tomorrow is within the supported range"),
+        // Fails only on jiff's last day (9999-12-31); saturate there.
+        t.date().tomorrow().unwrap_or(jiff::civil::Date::MAX),
     )
 }
 
@@ -231,6 +232,17 @@ pub fn session_dir(started: &jiff::ZonedDateTime) -> anyhow::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn midnight_math_saturates_at_the_end_of_time_instead_of_panicking() {
+        let tz = jiff::tz::TimeZone::UTC;
+        let last = jiff::Timestamp::MAX.to_zoned_datetime(tz.clone());
+        // 9999-12-31 has no tomorrow; this used to be an expect().
+        let next = next_midnight(&last);
+        assert!(next.date() >= last.date());
+        let m = midnight_in(jiff::civil::Date::MAX, tz);
+        assert_eq!(m.date().year(), 9999);
+    }
     use super::*;
     use jiff::{civil::date, tz::TimeZone};
 

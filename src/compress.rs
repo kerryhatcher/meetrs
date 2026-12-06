@@ -75,7 +75,7 @@ pub fn run(dir: &Path, warn: &mut dyn FnMut(String)) -> Result<Savings> {
             continue;
         }
         let flac = wav.with_extension("flac");
-        let before = std::fs::metadata(&wav).map(|m| m.len()).unwrap_or(0);
+        let before = std::fs::metadata(&wav).map_or(0, |m| m.len());
         match compress_one(&wav, &flac) {
             Ok(after) => {
                 if let Err(e) = std::fs::remove_file(&wav) {
@@ -113,9 +113,8 @@ pub fn run(dir: &Path, warn: &mut dyn FnMut(String)) -> Result<Savings> {
 /// an empty list rather than an error when there are no recordings yet.
 pub fn sessions() -> Result<Vec<PathBuf>> {
     let base = crate::types::recordings_dir()?;
-    let entries = match std::fs::read_dir(&base) {
-        Ok(e) => e,
-        Err(_) => return Ok(Vec::new()),
+    let Ok(entries) = std::fs::read_dir(&base) else {
+        return Ok(Vec::new());
     };
     let mut dirs: Vec<PathBuf> = entries
         .flatten()
@@ -128,9 +127,10 @@ pub fn sessions() -> Result<Vec<PathBuf>> {
 }
 
 fn name(p: &Path) -> String {
-    p.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| p.display().to_string())
+    p.file_name().map_or_else(
+        || p.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
 }
 
 /// Every `chunk-NNN.wav` in the session dir, in index order.
@@ -242,6 +242,10 @@ fn read_float_wav(path: &Path) -> Result<(u16, u32, Vec<f32>)> {
 
 /// Float -> 24-bit signed PCM. This is the one lossy step: NaN and out-of-range
 /// samples are clamped to [-1.0, 1.0] (NaN becomes 0), then scaled and rounded.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "clamped to [-1, 1] then scaled to 24-bit full scale, which fits i32"
+)]
 fn quantize(samples: &[f32]) -> Vec<i32> {
     samples
         .iter()
@@ -627,7 +631,23 @@ mod tests {
         let savings = run(&dir, &mut |w| warnings.push(w)).unwrap();
         assert_eq!(savings, Savings::default());
         assert_eq!(savings.percent_saved(), 0.0);
-        assert!(warnings.is_empty());
+        assert_eq!(warnings, Vec::<String>::new());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod proptests {
+    use super::quantize;
+    use proptest::prelude::*;
+
+    proptest! {
+        /// Any sample, including NaN and infinities, quantizes inside 24 bits.
+        #[test]
+        fn quantize_stays_inside_24_bits(s in proptest::collection::vec(proptest::num::f32::ANY, 0..64)) {
+            let q = quantize(&s);
+            prop_assert_eq!(q.len(), s.len());
+            prop_assert!(q.iter().all(|&v| (-(1 << 23)..(1 << 23)).contains(&v)));
+        }
     }
 }

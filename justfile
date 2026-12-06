@@ -244,14 +244,79 @@ install: build
 signing-cert:
     ./scripts/signing-cert.sh
 
-# run the test suite
-test:
-    cargo test
+# GPU features to check. `--all-features` would add `cuda`, which needs the CUDA
+# SDK, so the quality gate uses vulkan on Linux and the default (Metal) on macOS.
+check_features := if os() == "linux" { "--features vulkan" } else { "" }
+# MSRV from Cargo.toml, so the recipe and the manifest cannot drift.
+msrv_version := `sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml`
 
-# fmt check + clippy, zero warnings
-lint:
+# check formatting without changing files
+fmt:
     cargo fmt --check
-    cargo clippy --all-targets -- -D warnings
+
+# format files
+fmt-fix:
+    cargo fmt
+
+# lint all targets; warnings fail
+lint:
+    cargo clippy --all-targets --locked {{check_features}} -- -D warnings
+
+# build API docs; warnings fail
+doc:
+    RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked {{check_features}}
+
+# run the tests with default features and with the GPU features, plus doctests
+test:
+    cargo nextest run --locked
+    cargo nextest run --locked {{check_features}}
+    cargo test --doc --locked
+
+# check Cargo.lock against RustSec advisories
+audit:
+    cargo audit
+
+# run the tests on the MSRV toolchain from Cargo.toml
+msrv:
+    rustup toolchain install {{msrv_version}} --profile minimal --no-self-update
+    RUSTUP_TOOLCHAIN={{msrv_version}} cargo test --locked
+
+# check licenses, bans, advisories and sources
+deny:
+    cargo deny --all-features check
+
+# scan for vulnerabilities and leaked secrets
+trivy:
+    trivy fs --scanners vuln,secret --exit-code 1 --skip-dirs target .
+
+# static analysis of the GitHub Actions workflows
+zizmor:
+    zizmor --min-severity medium .github/workflows
+
+# check that every dependency is audited or exempted
+vet:
+    cargo vet --locked
+
+# report unsafe usage in the dependency tree (informational)
+geiger:
+    -cargo geiger
+
+# check this project against the rusty-dev standards
+bessemer:
+    bessemer
+
+# line coverage from the nextest suite, as lcov.info and a terminal summary
+coverage:
+    cargo llvm-cov nextest --locked --lcov --output-path lcov.info
+    cargo llvm-cov report --summary-only
+
+# mutation-test the lines changed against main, to find weak assertions
+mutants:
+    git diff origin/main... > /tmp/meetrs-mutants.diff
+    cargo mutants --in-diff /tmp/meetrs-mutants.diff
+
+# run every quality and security check; stops on the first failure
+ci: fmt lint doc test audit msrv deny trivy zizmor vet geiger bessemer
 
 # delete everything under ~/.meetrs/recordings (asks for confirmation first)
 clean-recordings:
@@ -266,3 +331,13 @@ clean-recordings:
     read -r -p "Type 'yes' to confirm: " confirm
     [ "$confirm" = "yes" ] || { echo "aborted"; exit 1; }
     rm -rf "${dir:?}"/*
+
+# regenerate the dist release workflow after a dist-workspace.toml change, then
+# harden it (allow-dirty is lifted for the run, or dist would not rewrite it)
+dist-generate:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    sed -i 's/^allow-dirty = \["ci"\]$/#ALLOWDIRTY/' dist-workspace.toml
+    trap 'sed -i "s/^#ALLOWDIRTY$/allow-dirty = [\"ci\"]/" dist-workspace.toml' EXIT
+    dist generate
+    ./scripts/dist-fixup.sh

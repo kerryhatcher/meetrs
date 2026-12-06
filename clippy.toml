@@ -1,0 +1,3 @@
+# Product names that are not code; clippy::doc_markdown would otherwise want
+# them in backticks.
+doc-valid-idents = ["PipeWire", "SigV4", "MacBook", "IOProc", "HuggingFace", ".."]

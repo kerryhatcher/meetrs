@@ -37,6 +37,7 @@ use anyhow::{Result, anyhow};
 
 /// Set in the re-executed image. Its presence means "already our own responsible
 /// process", which is what keeps the re-exec from looping forever.
+/// Must match the `c"MEETRS_OWN_RESPONSIBILITY=1"` literal in `reexec_disclaimed`.
 const SENTINEL: &str = "MEETRS_OWN_RESPONSIBILITY";
 
 /// Replace the current process image instead of forking a child: same pid, same
@@ -109,7 +110,7 @@ fn reexec_disclaimed(exe: &Path) -> anyhow::Error {
     for arg in std::env::args_os().skip(1) {
         match CString::new(arg.as_bytes()) {
             Ok(c) => argv_owned.push(c),
-            Err(_) => return anyhow!("argument contains an interior NUL: {arg:?}"),
+            Err(_) => return anyhow!("argument contains an interior NUL: {}", arg.display()),
         }
     }
 
@@ -127,7 +128,7 @@ fn reexec_disclaimed(exe: &Path) -> anyhow::Error {
             env_owned.push(c);
         }
     }
-    env_owned.push(CString::new(format!("{SENTINEL}=1")).expect("no NUL in a literal"));
+    env_owned.push(CString::from(c"MEETRS_OWN_RESPONSIBILITY=1"));
 
     let terminated = |owned: &[CString]| -> Vec<*mut libc::c_char> {
         owned
@@ -145,29 +146,29 @@ fn reexec_disclaimed(exe: &Path) -> anyhow::Error {
     // successful spawn never returns here at all.
     unsafe {
         let mut attrs: libc::posix_spawnattr_t = std::ptr::null_mut();
-        let rc = libc::posix_spawnattr_init(&mut attrs);
+        let rc = libc::posix_spawnattr_init(&raw mut attrs);
         if rc != 0 {
             return spawn_err("posix_spawnattr_init", rc);
         }
-        let rc = libc::posix_spawnattr_setflags(&mut attrs, POSIX_SPAWN_SETEXEC);
+        let rc = libc::posix_spawnattr_setflags(&raw mut attrs, POSIX_SPAWN_SETEXEC);
         if rc != 0 {
-            libc::posix_spawnattr_destroy(&mut attrs);
+            libc::posix_spawnattr_destroy(&raw mut attrs);
             return spawn_err("posix_spawnattr_setflags", rc);
         }
-        let rc = responsibility_spawnattrs_setdisclaim(&mut attrs, 1);
+        let rc = responsibility_spawnattrs_setdisclaim(&raw mut attrs, 1);
         if rc != 0 {
-            libc::posix_spawnattr_destroy(&mut attrs);
+            libc::posix_spawnattr_destroy(&raw mut attrs);
             return spawn_err("responsibility_spawnattrs_setdisclaim", rc);
         }
         let rc = libc::posix_spawn(
             std::ptr::null_mut(),
             path.as_ptr(),
             std::ptr::null(),
-            &attrs,
+            &raw const attrs,
             argv.as_ptr(),
             envp.as_ptr(),
         );
-        libc::posix_spawnattr_destroy(&mut attrs);
+        libc::posix_spawnattr_destroy(&raw mut attrs);
         spawn_err("posix_spawn", rc)
     }
 }
@@ -186,7 +187,7 @@ fn spawn_err(what: &str, rc: c_int) -> anyhow::Error {
 /// report. Purely diagnostic: it turns "the callback never ran" into the name of
 /// the application actually being asked for permission.
 pub fn foreign_responsible_process() -> Option<(libc::pid_t, PathBuf)> {
-    let me = std::process::id() as libc::pid_t;
+    let me = libc::pid_t::try_from(std::process::id()).ok()?;
     // SAFETY: pid in, pid out; no pointers involved.
     let responsible = unsafe { responsibility_get_pid_responsible_for_pid(me) };
     if responsible <= 0 || responsible == me {
@@ -198,15 +199,13 @@ pub fn foreign_responsible_process() -> Option<(libc::pid_t, PathBuf)> {
 
 fn process_path(pid: libc::pid_t) -> Option<PathBuf> {
     /// `PROC_PIDPATHINFO_MAXSIZE`, which `libc` does not re-export.
-    const MAX_PATH: usize = 4096;
-    let mut buf = vec![0u8; MAX_PATH];
+    const MAX_PATH: u32 = 4096;
+    let mut buf = vec![0u8; MAX_PATH as usize];
     // SAFETY: proc_pidpath writes at most `buf.len()` bytes into `buf` and
     // returns how many it wrote.
-    let written = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
-    if written <= 0 {
-        return None;
-    }
-    buf.truncate(written as usize);
+    let written = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), MAX_PATH) };
+    let written = usize::try_from(written).ok().filter(|&n| n > 0)?;
+    buf.truncate(written);
     Some(PathBuf::from(OsString::from_vec(buf)))
 }
 

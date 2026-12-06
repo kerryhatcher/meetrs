@@ -2,13 +2,13 @@
 name = "meetrs"
 version = "0.3.0"
 edition = "2024"
-license = "MIT"
+license = "MIT OR Apache-2.0"
 description = "Terminal meeting recorder: captures mic + system audio, chunked on natural pauses"
 repository = "https://github.com/kerryhatcher/meetrs"
 readme = "README.md"
 keywords = ["audio", "meeting", "transcription", "whisper", "recorder"]
 categories = ["command-line-utilities", "multimedia::audio"]
-rust-version = "1.89"
+rust-version = "1.98"
 # Ship only what building and using the crate needs. scripts/ stays because the
 # macOS .app bundle (scripts/bundle.sh) is not optional there; docs/, CI config,
 # CLAUDE.md and the justfile are repo-only.
@@ -18,7 +18,8 @@ include = [
     "Cargo.toml",
     "Cargo.lock",
     "README.md",
-    "LICENSE",
+    "LICENSE-MIT",
+    "LICENSE-APACHE",
 ]
 
 [dependencies]
@@ -58,10 +59,11 @@ sha2 = "0.11.0"
 # external install. The `metal` feature (Apple GPU) is macOS-only; see the
 # target table below.
 whisper-rs = { version = "0.16.0" }
-# native-tls uses the platform TLS library instead of vendoring ring's C and
-# assembly: Security.framework on macOS, OpenSSL on Linux (so Linux builds need
-# openssl-devel and pkgconf).
-ureq = { version = "3.3.0", default-features = false, features = ["native-tls", "gzip"] }
+# TLS is rustls with its default aws-lc-rs provider (post-quantum key exchange)
+# and bundled webpki roots: no OpenSSL and no system TLS library. aws-lc-sys
+# builds C, which needs nothing beyond the C/C++ toolchain whisper.cpp already
+# requires. openssl-sys is banned in deny.toml.
+ureq = { version = "3.3.0", default-features = false, features = ["rustls", "gzip"] }
 ratatui = "0.30.2"
 crossterm = "0.29.0"
 rtrb = "0.3.4"
@@ -116,3 +118,29 @@ cuda = ["whisper-rs/cuda"]
 # An unwind across the Core Audio IOProc FFI boundary is not sound. The callback
 # catches panics itself, but abort is the backstop. See docs/research/rust-audio-macos.md
 panic = "abort"
+
+[lints.rust]
+# deny, not forbid: the Core Audio, PipeWire, TCC and flock FFI need unsafe.
+# Each of those modules opts in with #[expect(unsafe_code, reason = "...")].
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+todo = "warn"
+undocumented_unsafe_blocks = "deny"
+# Integer-to-float casts are the audio and progress math: sample, frame and byte
+# counts, all far below 2^52 (f64) and display-only where f32 is used.
+cast_precision_loss = "allow"
+
+# [lints.cargo] unused_dependencies needs Cargo 1.100; add it when the MSRV
+# reaches 1.100 (older Cargo reports it as an unused manifest key).
+
+[dev-dependencies]
+assert_cmd = "2.2.2"
+insta = "1.49.0"
+proptest = "1.12.0"
+tempfile = "3.27.0"

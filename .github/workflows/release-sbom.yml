@@ -33,7 +33,8 @@ jobs:
         run: |
           mkdir -p sbom
           for target in x86_64-unknown-linux-gnu; do
-            cargo cyclonedx --format json --spec-version 1.5 \
+            cargo cyclonedx --manifest-path crates/meetrs/Cargo.toml \
+              --format json --spec-version 1.5 \
               --target "$target" --override-filename "meetrs-$target.cdx"
             # --override-filename appends .json
             mv "meetrs-$target.cdx.json" sbom/

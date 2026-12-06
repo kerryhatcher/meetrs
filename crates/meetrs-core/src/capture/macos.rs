@@ -1,16 +1,22 @@
 //! macOS system-audio + microphone capture.
 //!
 //! One aggregate device = one global process tap (system audio, excluding our
-//! own process to avoid feedback) + the default input device (mic), with
+//! own process to avoid feedback) + the chosen or default input device (mic), with
 //! drift compensation on both legs. One IOProc on that aggregate means Core
 //! Audio does the clock sync for us. See docs/research/rust-audio-macos.md,
 //! which lives in git history rather than the working tree
 //! for the sourcing behind every non-obvious choice below (isExclusive
 //! inversion, mandatory dispatch queue, tap-only-aggregate zero-samples risk).
 //!
+//! With `Options::system_audio` off the tap is still part of the aggregate,
+//! so the stream layout, clocking and mic-driven cycles are unchanged, but the
+//! IOProc writes zeros in place of every tap sample: no system audio reaches
+//! the ring, the meters or the files.
+//!
 //! CONTRACT (do not change):
-//!   `pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)>`
+//!   `pub fn start(ring_samples: usize, opts: &Options) -> Result<(CaptureInfo, rtrb::Consumer<f32>)>`
 //!   `pub fn stop()`
+//!   `pub fn list_input_devices() -> Result<DeviceList>`
 
 use std::cell::UnsafeCell;
 use std::ffi::c_void;
@@ -34,10 +40,12 @@ use objc2_core_audio::{
     kAudioAggregateDeviceTapAutoStartKey, kAudioAggregateDeviceTapListKey,
     kAudioAggregateDeviceUIDKey, kAudioDevicePermissionsError, kAudioDevicePropertyDeviceUID,
     kAudioDevicePropertyStreams, kAudioHardwarePropertyDefaultInputDevice,
-    kAudioHardwarePropertyTranslatePIDToProcessObject, kAudioObjectPropertyElementMain,
-    kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeInput, kAudioObjectSystemObject,
-    kAudioStreamPropertyVirtualFormat, kAudioSubDeviceDriftCompensationKey, kAudioSubDeviceUIDKey,
-    kAudioSubTapDriftCompensationKey, kAudioSubTapUIDKey, kAudioTapPropertyFormat,
+    kAudioHardwarePropertyDevices, kAudioHardwarePropertyTranslatePIDToProcessObject,
+    kAudioHardwarePropertyTranslateUIDToDevice, kAudioObjectPropertyElementMain,
+    kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeInput,
+    kAudioObjectSystemObject, kAudioStreamPropertyVirtualFormat,
+    kAudioSubDeviceDriftCompensationKey, kAudioSubDeviceUIDKey, kAudioSubTapDriftCompensationKey,
+    kAudioSubTapUIDKey, kAudioTapPropertyFormat,
 };
 use objc2_core_audio_types::{
     AudioBuffer, AudioBufferList, AudioStreamBasicDescription, AudioTimeStamp,
@@ -47,7 +55,12 @@ use objc2_core_audio_types::{
 use objc2_core_foundation::{CFArray, CFBoolean, CFDictionary, CFRetained, CFString, CFType};
 use objc2_foundation::{NSArray, NSNumber};
 
+use super::{DeviceList, InputDevice, Options};
 use crate::types::{CaptureInfo, SAMPLE_RATE};
+
+/// UID prefix of the aggregate devices `start()` creates. They are private, so
+/// they should never be listed, but one left behind by a crash is skipped too.
+const AGGREGATE_UID_PREFIX: &str = "com.meetrs.aggregate.";
 
 /// The IOProc block's exact `Fn` shape (must match `AudioDeviceIOBlock`).
 type IoBlockDyn = dyn Fn(
@@ -178,7 +191,7 @@ impl Drop for Guard {
     clippy::too_many_lines,
     reason = "one linear Core Audio setup sequence; each step depends on the previous"
 )]
-pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> {
+pub fn start(ring_samples: usize, opts: &Options) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> {
     let state_cell = STATE.get_or_init(|| Mutex::new(None));
     let mut state_guard = state_cell
         .lock()
@@ -236,17 +249,30 @@ pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> 
         disarmed: false,
     };
 
-    // --- default input device (mic) ---
-    let default_input: AudioObjectID = get_property(
-        kAudioObjectSystemObject as AudioObjectID,
-        kAudioHardwarePropertyDefaultInputDevice,
-        kAudioObjectPropertyScopeGlobal,
-        None,
-    )?;
-    if default_input == 0 {
-        return Err(anyhow!("no default input device (microphone) is available"));
-    }
-    let device_uid = device_uid_string(default_input)?;
+    // --- input device (mic): the chosen one, else the default ---
+    let device_uid = if let Some(uid) = opts.input_device() {
+        // An aggregate built on a UID that does not exist would fail later
+        // with a bare OSStatus, so name the problem here instead.
+        if device_for_uid(uid)? == 0 {
+            return Err(anyhow!(
+                "the input device {uid:?} was not found. Pick another microphone in \
+                 meetrs-gui's settings, or remove input_device from \
+                 ~/.meetrs/config.toml to use the default."
+            ));
+        }
+        uid.to_owned()
+    } else {
+        let default_input: AudioObjectID = get_property(
+            kAudioObjectSystemObject as AudioObjectID,
+            kAudioHardwarePropertyDefaultInputDevice,
+            kAudioObjectPropertyScopeGlobal,
+            None,
+        )?;
+        if default_input == 0 {
+            return Err(anyhow!("no default input device (microphone) is available"));
+        }
+        device_uid_string(default_input)?
+    };
 
     // --- aggregate device: sub-device (mic) + tap (system), drift-compensated ---
     let sub_device_dict = CFDictionary::<CFType, CFType>::from_slices(
@@ -380,6 +406,14 @@ pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> 
 
     EXPECTED_N_BUFFERS.store(stream_channels.len() as u64, Ordering::Relaxed);
 
+    // Streams at or past this index are written as zeros. The tap is the last
+    // stream (checked above), so this silences exactly the system leg.
+    let silent_from = if opts.system_audio {
+        usize::MAX
+    } else {
+        stream_channels.len() - 1
+    };
+
     let (producer, consumer) = rtrb::RingBuffer::<f32>::new(ring_samples);
     let producer_cell = UnsafeCell::new(producer);
 
@@ -457,11 +491,15 @@ pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> 
                         let buf = unsafe { &*bufs.add(i) };
                         let data = buf.mData.cast::<f32>().cast_const();
                         for c in 0..ch {
-                            // SAFETY: mData is non-null whenever min_frames > 0
-                            // (a null buffer counts as 0 frames), and
-                            // frame < min_frames <= mDataByteSize / (ch * 4),
-                            // so the index is inside the buffer's packed f32s.
-                            let sample = unsafe { *data.add(frame * ch + c) };
+                            let sample = if i >= silent_from {
+                                0.0
+                            } else {
+                                // SAFETY: mData is non-null whenever min_frames > 0
+                                // (a null buffer counts as 0 frames), and
+                                // frame < min_frames <= mDataByteSize / (ch * 4),
+                                // so the index is inside the buffer's packed f32s.
+                                unsafe { *data.add(frame * ch + c) }
+                            };
                             if producer.push(sample).is_err() {
                                 DROPPED_SAMPLES.fetch_add(1, Ordering::Relaxed);
                             }
@@ -517,9 +555,74 @@ pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> 
 }
 
 fn discover_input_streams(device_id: AudioObjectID) -> Result<Vec<AudioObjectID>> {
+    get_id_list(
+        device_id,
+        kAudioDevicePropertyStreams,
+        kAudioObjectPropertyScopeInput,
+    )
+}
+
+/// Every input device Core Audio knows, by UID, plus the current default.
+/// A device counts as an input when it has at least one input stream.
+pub fn list_input_devices() -> Result<DeviceList> {
+    let ids = get_id_list(
+        kAudioObjectSystemObject as AudioObjectID,
+        kAudioHardwarePropertyDevices,
+        kAudioObjectPropertyScopeGlobal,
+    )?;
+    let mut devices = Vec::new();
+    for id in ids {
+        if discover_input_streams(id).map_or(true, |s| s.is_empty()) {
+            continue;
+        }
+        // A device that vanishes between the list and this read is skipped.
+        let Ok(uid) = device_uid_string(id) else {
+            continue;
+        };
+        if uid.starts_with(AGGREGATE_UID_PREFIX) {
+            continue;
+        }
+        let name = cf_string_property(id, kAudioObjectPropertyName).unwrap_or_else(|_| uid.clone());
+        devices.push(InputDevice { id: uid, name });
+    }
+    devices.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+    let default = get_property::<AudioObjectID>(
+        kAudioObjectSystemObject as AudioObjectID,
+        kAudioHardwarePropertyDefaultInputDevice,
+        kAudioObjectPropertyScopeGlobal,
+        None,
+    )
+    .ok()
+    .filter(|&d| d != 0)
+    .and_then(|d| device_uid_string(d).ok());
+    Ok(DeviceList { devices, default })
+}
+
+/// The device with this UID, or 0 (`kAudioObjectUnknown`) when there is none.
+fn device_for_uid(uid: &str) -> Result<AudioObjectID> {
+    let cf_uid = CFString::from_str(uid);
+    // The qualifier is the CFStringRef itself, so its bytes are the pointer.
+    // `cf_uid` stays alive until get_property returns.
+    let qualifier = std::ptr::from_ref::<CFString>(&cf_uid)
+        .expose_provenance()
+        .to_ne_bytes();
+    get_property(
+        kAudioObjectSystemObject as AudioObjectID,
+        kAudioHardwarePropertyTranslateUIDToDevice,
+        kAudioObjectPropertyScopeGlobal,
+        Some(&qualifier),
+    )
+}
+
+/// A variable-length property holding `AudioObjectID`s.
+fn get_id_list(
+    object_id: AudioObjectID,
+    selector: AudioObjectPropertySelector,
+    scope: objc2_core_audio::AudioObjectPropertyScope,
+) -> Result<Vec<AudioObjectID>> {
     let mut address = AudioObjectPropertyAddress {
-        mSelector: kAudioDevicePropertyStreams,
-        mScope: kAudioObjectPropertyScopeInput,
+        mSelector: selector,
+        mScope: scope,
         mElement: kAudioObjectPropertyElementMain,
     };
     let mut size: u32 = 0;
@@ -528,17 +631,14 @@ fn discover_input_streams(device_id: AudioObjectID) -> Result<Vec<AudioObjectID>
     // "no qualifier" form.
     let status = unsafe {
         AudioObjectGetPropertyDataSize(
-            device_id,
+            object_id,
             NonNull::from(&mut address),
             0,
             std::ptr::null(),
             NonNull::from(&mut size),
         )
     };
-    check(
-        status,
-        "AudioObjectGetPropertyDataSize(kAudioDevicePropertyStreams)",
-    )?;
+    check(status, "AudioObjectGetPropertyDataSize")?;
     let n = size as usize / size_of::<AudioObjectID>();
     let mut ids = vec![0u32; n];
     if n == 0 {
@@ -549,7 +649,7 @@ fn discover_input_streams(device_id: AudioObjectID) -> Result<Vec<AudioObjectID>
     // `io_size` tells Core Audio that capacity.
     let status = unsafe {
         AudioObjectGetPropertyData(
-            device_id,
+            object_id,
             NonNull::from(&mut address),
             0,
             std::ptr::null(),
@@ -557,10 +657,9 @@ fn discover_input_streams(device_id: AudioObjectID) -> Result<Vec<AudioObjectID>
             NonNull::from(ids.as_mut_slice()).cast::<c_void>(),
         )
     };
-    check(
-        status,
-        "AudioObjectGetPropertyData(kAudioDevicePropertyStreams)",
-    )?;
+    check(status, "AudioObjectGetPropertyData")?;
+    // The list can shrink between the two calls; keep only what was written.
+    ids.truncate(io_size as usize / size_of::<AudioObjectID>());
     Ok(ids)
 }
 
@@ -618,14 +717,18 @@ fn validate_stream_format(format: &AudioStreamBasicDescription) -> Result<()> {
 }
 
 fn device_uid_string(device_id: AudioObjectID) -> Result<String> {
-    let ptr: *const CFString = get_property(
-        device_id,
-        kAudioDevicePropertyDeviceUID,
-        kAudioObjectPropertyScopeGlobal,
-        None,
-    )?;
+    cf_string_property(device_id, kAudioDevicePropertyDeviceUID)
+}
+
+/// A global-scope `CFString` property, such as a device's UID or name.
+fn cf_string_property(
+    object_id: AudioObjectID,
+    selector: AudioObjectPropertySelector,
+) -> Result<String> {
+    let ptr: *const CFString =
+        get_property(object_id, selector, kAudioObjectPropertyScopeGlobal, None)?;
     let ptr =
-        NonNull::new(ptr.cast_mut()).ok_or_else(|| anyhow!("device UID property returned null"))?;
+        NonNull::new(ptr.cast_mut()).ok_or_else(|| anyhow!("CFString property returned null"))?;
     // SAFETY: AudioObjectGetPropertyData follows the "copy" rule for CF
     // properties -- the caller owns the returned object and must release it.
     let uid: CFRetained<CFString> = unsafe { CFRetained::from_raw(ptr) };

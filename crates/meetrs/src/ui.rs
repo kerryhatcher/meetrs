@@ -7,9 +7,9 @@
 //! until the user quits or `stop` is set, and restores the terminal on EVERY
 //! exit path including panic.
 
-use crate::chunk::StopFlag;
-use crate::types::{CaptureInfo, Status};
 use anyhow::Result;
+use meetrs_core::chunk::StopFlag;
+use meetrs_core::types::{CaptureInfo, FLOOR_DB, Status, to_dbfs};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Style};
@@ -35,17 +35,7 @@ const CHUNK_HISTORY: usize = 50;
 /// would otherwise grow this without limit — transcript.md is the full record.
 const TRANSCRIPT_HISTORY: usize = 200;
 
-const FLOOR_DB: f32 = -60.0;
-
-fn to_dbfs(rms: f32) -> f32 {
-    if rms <= 0.0 {
-        FLOOR_DB
-    } else {
-        (20.0 * rms.log10()).max(FLOOR_DB)
-    }
-}
-
-/// Maps a dBFS value to a 0..=100 gauge percent against the [`FLOOR_DB`, 0] range.
+/// Maps a dBFS value to a 0..=100 gauge percent against the [`FLOOR_DB`], 0 range.
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,

@@ -14,4 +14,20 @@ Also exempted on 2026-12-05, at `safe-to-run` (test-only): `insta` and its
 dependencies `console`, `encode_unicode` and `similar`, added for snapshot
 tests.
 
+`toml_edit` `0.25.21+spec-1.1.0` was audited at `safe-to-deploy` in `audits.toml`
+when `config::save` promoted it from a test-only dependency to a runtime
+dependency of `meetrs-core`.
+
+`meetrs-gui` is an unshipped workspace member (`publish = false`,
+`dist = false`) whose `iced` dependency graph is excluded from vetting via
+`[policy.meetrs-gui]` (`criteria = []`, `dev-criteria = []`). Raise
+`[policy.meetrs-gui]` to `safe-to-deploy` and audit or baseline its GUI
+dependencies before shipping `meetrs-gui`.
+
+`futures-channel`, `futures-io`, `futures-macro` and `futures-sink` `0.3.34`
+are exempted at `safe-to-deploy` (revisit by 2027-06-05) because Cargo
+workspace feature unification with `meetrs-gui` (`iced`) activates optional
+`futures-util` features on the `wasm32`-only
+`rusqlite -> sqlite-wasm-rs -> js-sys -> futures-util` path in `meetrs-core`.
+
 `cargo vet` rewrites `config.toml`, so keep notes here, not in that file.

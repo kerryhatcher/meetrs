@@ -1,0 +1,93 @@
+[package]
+name = "meetrs-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Shared audio capture, chunking, transcription, and storage library for meetrs"
+include = ["src/**", "Cargo.toml"]
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+# Pure-Rust FLAC encoder (up to 8 channels, 24-bit). Replaces the macOS-only
+# afconvert shell-out in src/compress.rs. Default features (par, serde, log) are
+# kept; the `decode` feature is not needed because decoding uses claxon.
+flacenc = "0.5.1"
+# Pure-Rust FLAC decoder. Used to verify each encoded chunk decodes to the same
+# frame count before its WAV is deleted.
+claxon = "0.4.3"
+# Deterministic sentence-boundary detection, capitalization, and punctuation
+# restoration for the human-readable transcript. Zero transitive deps, no models,
+# no network. https://github.com/kerryhatcher/crustytts
+crustytts-core = "0.3.4"
+crustytts-sentence = "0.3.4"
+# default-features = false: the embedded word list + edit-distance correction is
+# all we want. The default `full` feature adds symspell/spellbook/nlprule (each
+# needs dictionary files at runtime) and ollama (reqwest, +254 crates, network).
+crustytts-spellcheck = { version = "0.4.0", default-features = false }
+# Pure-Rust neural VAD with an embedded model: no ONNX runtime, no model
+# download, nothing to sign. See docs/research/rust-audio-processing.md.
+earshot = "1.2.1"
+hound = "3.5.1"
+# For flock(2). Chosen over a PID file because the kernel releases a flock when
+# the process dies, even on SIGKILL — so there is no stale-lock case to handle.
+libc = "0.2.189"
+# Proper 48k->16k resampling for the ASR feed. The VAD gets away with a box
+# filter; aliasing in the transcription input would cost accuracy.
+rubato = "4.0.0"
+# `bundled` compiles the SQLite amalgamation into this binary — no libsqlite3
+# dylib, same precedent as whisper.cpp. FTS5 is included in bundled builds
+# (verified: SQLite 3.53.2, highlight() and boolean MATCH both work).
+rusqlite = { version = "0.41", features = ["bundled"] }
+sha2 = "0.11.0"
+# whisper.cpp, compiled from vendored source into this binary. No dylib, no
+# external install. The `metal` feature (Apple GPU) is macOS-only; see the
+# target table below.
+whisper-rs = { version = "0.16.0" }
+# TLS is rustls with its default aws-lc-rs provider (post-quantum key exchange)
+# and bundled webpki roots: no OpenSSL and no system TLS library. aws-lc-sys
+# builds C, which needs nothing beyond the C/C++ toolchain whisper.cpp already
+# requires. openssl-sys is banned in deny.toml.
+ureq = { version = "3.3.0", default-features = false, features = ["rustls", "gzip"] }
+rtrb.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.151"
+# TOML for ~/.meetrs/config.toml.
+toml = "1.2.1"
+jiff = "1.1.0"
+toml_edit = { version = "0.25.21", default-features = false, features = ["parse", "display"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Metal GPU backend for whisper.cpp. Cargo unifies this with the base
+# whisper-rs entry above, so on macOS the crate is built with `metal`.
+whisper-rs = { version = "0.16.0", features = ["metal"] }
+# Core Audio process tap + aggregate device capture (src/capture/macos.rs).
+block2 = "0.6.2"
+dispatch2 = "0.3.1"
+objc2 = "0.6.4"
+objc2-core-audio = "0.3.2"
+# objc2-core-audio uses these types but does not re-export them.
+objc2-core-audio-types = "0.3.2"
+objc2-core-foundation = "0.3.2"
+objc2-foundation = "0.3.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# PipeWire capture backend (src/capture/linux.rs). Needs libpipewire-0.3 headers
+# and libclang at build time, since pipewire-sys runs bindgen. The v0_3_44
+# feature exposes the target.object key used to bind streams to the defaults.
+pipewire = { version = "0.10.1", features = ["v0_3_44"] }
+
+# GPU backends for whisper.cpp. Both are opt-in, so a plain build needs no GPU
+# SDK and always works, on the CPU if nothing else is asked for.
+[features]
+default = []
+vulkan = ["whisper-rs/vulkan"]
+cuda = ["whisper-rs/cuda"]
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true

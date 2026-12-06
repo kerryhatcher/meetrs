@@ -140,7 +140,7 @@ needed.
 - **Fixed format.** Both streams are requested as 48 kHz F32LE, and PipeWire's
   adapter converts from the device's own format.
 - **Speakers leak into the mic.** The system leg is the default sink's monitor and
-  the mic is the default source. Without headphones, the mic also picks up the
+  the mic is the default source (or the `input_device` you chose). Without headphones, the mic also picks up the
   playback, so the same speech can appear on both legs and be transcribed twice.
   Use headphones.
 
@@ -254,6 +254,35 @@ chunk. They identify a turn, never a specific person.
 Each chunk is closed and `fsync`ed before the next opens, so the only audio at
 risk from a crash is the chunk in flight.
 
+### Desktop app
+
+`meetrs-gui` is the same recorder in a window, built with
+[iced](https://iced.rs). It records through the same code, and reads and writes
+the same `~/.meetrs/config.toml` and recordings directory as the TUI.
+
+```sh
+just gui                                              # build and launch it
+cargo run --release --features gui --bin meetrs-gui   # the same, by hand
+```
+
+- **Recorder**: start and stop, mic and system level meters, the live
+  transcript, and a log of chunks, warnings and where files were saved.
+- **Settings**: choose the microphone from the inputs found now (Refresh
+  rescans), turn system audio on or off, set the chunk limits and the R2 upload
+  settings. Save edits `config.toml` in place, so your comments in it are kept,
+  and applies the same checks as startup, so it never saves a value the recorder
+  would refuse. A change applies to the next recording.
+
+The GUI is behind the `gui` Cargo feature, so the terminal build does not pull in
+a GUI toolkit. It takes the single-instance lock only while it records, so
+`meetrs --search` and the like still work beside it, and a second recorder
+cannot start. Closing the window during a recording stops it first: the last
+chunk is closed and transcribed before the app exits.
+
+On macOS, `meetrs-gui` is not yet bundled or signed like `meetrs.app`, so TCC
+may refuse it system audio (the launch check then says so). The microphone still
+works, so turn system audio off, or use the TUI, until it has a bundle of its own.
+
 ## Voice activity detection
 
 Chunk boundaries come from a VAD (`earshot`, a small pure-Rust neural model with
@@ -285,8 +314,9 @@ setting can live in the config file below as `silence_rms`.
 ## Configuration
 
 meetrs reads `~/.meetrs/config.toml`. The first run creates it with every key
-commented out, so the built-in defaults apply until you uncomment one. meetrs
-never rewrites the file after that, so your edits survive upgrades. An unknown
+commented out, so the built-in defaults apply until you uncomment one. The
+terminal recorder never rewrites it after that, and the GUI edits only the keys
+it shows, keeping your comments, so your edits survive upgrades. An unknown
 key or a malformed value stops startup and names the file and the problem.
 
 | Key | Default | Effect |
@@ -294,9 +324,12 @@ key or a malformed value stops startup and names the file and the problem.
 | `silence_rms` | `0.02` | RMS threshold for the fallback path only (see above). Overridden by `MEETRS_SILENCE_RMS`. |
 | `max_chunk_secs` | `150` | Seconds of continuous speech before a chunk is closed. Minimum 10. |
 | `max_chunk_bytes` | `99000000` | Largest a chunk's WAV may grow, and the largest file the uploader sends. Minimum 10000000. |
+| `[audio] input_device` | unset | The microphone. Unset is the system default input. On Linux, the PipeWire node name (`wpctl status`, then `wpctl inspect <id>` for `node.name`). On macOS, the Core Audio device UID. The GUI lists both. A device that is not connected stops the recording from starting, rather than recording from the wrong input. |
+| `[audio] system_audio` | `true` | `false` records the microphone only. The system channels are still in each file, as silence, so the layout does not change. On Linux the sink monitor is not opened at all. On macOS the tap still runs and its samples are replaced with zeros. |
 
 The two chunk limits are written to the file on startup with their defaults, if
-the file does not already set them, so they show up as options.
+the file does not already set them, so they show up as options. Apart from that,
+only the GUI's Settings screen writes the file.
 
 ### Uploading to Cloudflare R2
 
@@ -361,6 +394,8 @@ thresholds live in [`src/types.rs`](src/types.rs).
 | `src/capture/linux.rs` | PipeWire: mic and default-sink monitor as two streams |
 | `src/chunk.rs` | Silence state machine, WAV writing, `meta.json` |
 | `src/ui.rs` | Ratatui level meters and chunk list |
+| `src/session.rs` | One recording from start to finish, shared by the TUI and the GUI |
+| `src/gui/` | `meetrs-gui`: iced recorder and settings screens (`gui` feature) |
 | `src/db.rs` | SQLite state + FTS5 index (derived, rebuildable) |
 
 On macOS, capture builds a single aggregate device containing both a global process tap and

@@ -22,6 +22,11 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
+/// Routes whisper.cpp and ggml logs through the `log` crate instead of stderr.
+pub fn install_logging_hooks() {
+    whisper_rs::install_logging_hooks();
+}
+
 const WHISPER_SAMPLE_RATE: u32 = 16_000;
 
 /// Just the bits of `chunk.rs`'s `meta.json` this module cares about. Extra
@@ -123,7 +128,7 @@ fn session_relative_secs(offset: Duration, chunk_local_secs: f64) -> f64 {
 /// Turn numbers are chunk-local and per-leg — `system/T1` in chunk 3 is not the
 /// same person as `system/T1` in chunk 4. Collapsing turns into stable speakers
 /// needs embeddings and is deliberately out of scope here.
-pub(crate) fn speaker_label(leg: &str, turn: Option<u32>) -> String {
+pub fn speaker_label(leg: &str, turn: Option<u32>) -> String {
     match turn {
         Some(n) => format!("{leg}/T{n}"),
         None => leg.to_string(),
@@ -220,6 +225,12 @@ fn full_params(tdrz: bool) -> FullParams<'static, 'static> {
     params
 }
 
+/// Whether any sample is non-zero. Bit-exact zero is the test, as in the launch
+/// preflight: a live input never delivers digital silence.
+fn has_signal(mono: &[f32]) -> bool {
+    mono.iter().any(|s| *s != 0.0)
+}
+
 /// Transcribe one mono 16kHz leg, returning session-relative segments.
 fn transcribe_leg(
     ctx: &WhisperContext,
@@ -228,7 +239,9 @@ fn transcribe_leg(
     offset: Duration,
     tdrz_available: bool,
 ) -> Result<Vec<SegmentOut>> {
-    if mono_16k.is_empty() {
+    // A leg that is bit-exact zero, such as the system leg with system audio
+    // off, has nothing to transcribe, and whisper invents words on silence.
+    if !has_signal(mono_16k) {
         return Ok(Vec::new());
     }
     let mut state = ctx.create_state().context("creating whisper state")?;
@@ -634,6 +647,17 @@ mod tests {
         assert_eq!(meta.channels, 4);
         assert_eq!(meta.system_channels, (0, 1));
         assert_eq!(meta.mic_channels, (2, 3));
+    }
+
+    /// With system audio off its leg is written as bit-exact zeros. Whisper
+    /// hallucinates "You." on pure silence, so a leg with no signal at all must
+    /// never be transcribed (seen in meetrs-gui on 2026-12-06).
+    #[test]
+    fn a_leg_of_digital_silence_has_no_signal() {
+        assert!(!has_signal(&vec![0.0; 16_000]));
+        assert!(!has_signal(&[]));
+        assert!(has_signal(&[0.0, 0.0, 1e-6, 0.0]));
+        assert!(has_signal(&[-0.2]));
     }
 
     #[test]

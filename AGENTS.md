@@ -6,7 +6,7 @@ standards. Run `bessemer` to see the gaps.
 ## Before you report a task as complete
 
 - Run `just ci`. At a minimum, run `just fmt lint doc test`.
-- The macOS-only code (`src/capture/macos.rs`, `src/tcc.rs`) does not compile
+- The macOS-only code (`crates/meetrs-core/src/capture/macos.rs`, `crates/meetrs-core/src/tcc.rs`) does not compile
   on Linux, so local checks do not cover it. The macOS CI job does.
 
 ## Code rules

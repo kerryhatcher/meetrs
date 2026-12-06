@@ -101,10 +101,6 @@ pub struct CaptureInfo {
 // Several fields are written by the writer thread and not (yet) read by the UI —
 // they exist so the recording side reports its full state rather than only what
 // today's screen happens to draw, and they all show up in `{:?}` when debugging.
-#[expect(
-    dead_code,
-    reason = "fields are reported for Debug output before the UI reads them"
-)]
 #[derive(Debug, Clone)]
 pub enum Status {
     /// Emitted ~20x/sec for the meters.
@@ -228,6 +224,19 @@ pub fn rfc3339_utc(t: jiff::Timestamp) -> String {
 /// Where a session's files live: `~/.meetrs/recordings/<rfc3339-ish timestamp>/`.
 pub fn session_dir(started: &jiff::ZonedDateTime) -> anyhow::Result<PathBuf> {
     Ok(recordings_dir()?.join(started.strftime("%Y-%m-%dT%H-%M-%S").to_string()))
+}
+
+/// Floor of the level meters in dBFS.
+pub const FLOOR_DB: f32 = -60.0;
+
+/// Converts a linear RMS sample level to dBFS, clamped to [`FLOOR_DB`].
+#[must_use]
+pub fn to_dbfs(rms: f32) -> f32 {
+    if rms <= 0.0 {
+        FLOOR_DB
+    } else {
+        (20.0 * rms.log10()).max(FLOOR_DB)
+    }
 }
 
 #[cfg(test)]

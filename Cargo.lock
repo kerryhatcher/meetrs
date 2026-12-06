@@ -553,12 +553,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b3ba21484fad591ae71cf1e9ff1ffdaa0fc5253ee314acd84f6cbb43818ceb25"
 
 [[package]]
-name = "crustytts-sentence"
-version = "0.3.4"
+name = "crustytts-core"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4c8deca4e0efa68235d292ce660b9447112dfcba2b0370c29874fee0ccfb2854"
+checksum = "9633d36295636a658d28dbbcb3d976818e5e5bde0d5582bdf1b4acaba6ea0775"
+
+[[package]]
+name = "crustytts-sentence"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ec9f75154f81f93ce1851fef886e9c073c97bd11dbedb948758eed8c22d1d8a"
 dependencies = [
- "crustytts-core",
+ "crustytts-core 0.4.0",
 ]
 
 [[package]]
@@ -1336,7 +1342,7 @@ dependencies = [
  "block2",
  "claxon",
  "crossterm",
- "crustytts-core",
+ "crustytts-core 0.3.4",
  "crustytts-sentence",
  "crustytts-spellcheck",
  "dispatch2",

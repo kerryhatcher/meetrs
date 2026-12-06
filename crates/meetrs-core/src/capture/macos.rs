@@ -250,31 +250,28 @@ pub fn start(ring_samples: usize, opts: &Options) -> Result<(CaptureInfo, rtrb::
     };
 
     // --- input device (mic): the chosen one, else the default ---
-    let device_uid = match opts.input_device() {
-        Some(uid) => {
-            // An aggregate built on a UID that does not exist would fail later
-            // with a bare OSStatus, so name the problem here instead.
-            if device_for_uid(uid)? == 0 {
-                return Err(anyhow!(
-                    "the input device {uid:?} was not found. Pick another microphone in \
-                     meetrs-gui's settings, or remove input_device from \
-                     ~/.meetrs/config.toml to use the default."
-                ));
-            }
-            uid.to_owned()
+    let device_uid = if let Some(uid) = opts.input_device() {
+        // An aggregate built on a UID that does not exist would fail later
+        // with a bare OSStatus, so name the problem here instead.
+        if device_for_uid(uid)? == 0 {
+            return Err(anyhow!(
+                "the input device {uid:?} was not found. Pick another microphone in \
+                 meetrs-gui's settings, or remove input_device from \
+                 ~/.meetrs/config.toml to use the default."
+            ));
         }
-        None => {
-            let default_input: AudioObjectID = get_property(
-                kAudioObjectSystemObject as AudioObjectID,
-                kAudioHardwarePropertyDefaultInputDevice,
-                kAudioObjectPropertyScopeGlobal,
-                None,
-            )?;
-            if default_input == 0 {
-                return Err(anyhow!("no default input device (microphone) is available"));
-            }
-            device_uid_string(default_input)?
+        uid.to_owned()
+    } else {
+        let default_input: AudioObjectID = get_property(
+            kAudioObjectSystemObject as AudioObjectID,
+            kAudioHardwarePropertyDefaultInputDevice,
+            kAudioObjectPropertyScopeGlobal,
+            None,
+        )?;
+        if default_input == 0 {
+            return Err(anyhow!("no default input device (microphone) is available"));
         }
+        device_uid_string(default_input)?
     };
 
     // --- aggregate device: sub-device (mic) + tap (system), drift-compensated ---
@@ -723,7 +720,7 @@ fn device_uid_string(device_id: AudioObjectID) -> Result<String> {
     cf_string_property(device_id, kAudioDevicePropertyDeviceUID)
 }
 
-/// A global-scope CFString property, such as a device's UID or name.
+/// A global-scope `CFString` property, such as a device's UID or name.
 fn cf_string_property(
     object_id: AudioObjectID,
     selector: AudioObjectPropertySelector,

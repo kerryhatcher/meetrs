@@ -39,6 +39,12 @@ sub(
     inst,
 )
 sub("      - name: Install dist\n        run: ${{ matrix.install_dist.run }}\n", inst)
+# The matrix never sets a container, so drop the container-only `curl | sh`
+# rustup step.
+sub(
+    "      - name: Install Rust non-interactively if not already installed\n        if: ${{ matrix.container }}\n        run: |\n          if ! command -v cargo > /dev/null 2>&1; then\n            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y\n            echo \"$HOME/.cargo/bin\" >> $GITHUB_PATH\n          fi\n",
+    "",
+)
 open(p, "w").write(s)
 PY
 if grep -nE 'uses: [^ ]+@v[0-9]+$' "$f"; then

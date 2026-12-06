@@ -1,10 +1,10 @@
 //! Command-line entry point: argument dispatch and the recording session.
 
+use crate::session::{self, Note, RING_SAMPLES};
 #[cfg(target_os = "macos")]
 use crate::tcc;
-use crate::{capture, chunk, compress, config, db, lock, model, r2, transcribe, types, ui};
+use crate::{capture, compress, config, db, lock, r2, types, ui};
 use anyhow::{Context, Result};
-use std::sync::mpsc;
 use std::time::Duration;
 
 /// Flags the first argument may be. Anything else starting with `-` is an error.
@@ -43,25 +43,6 @@ R2 uploads read their credentials from MEETRS_R2_ACCESS_KEY_ID and
 MEETRS_R2_SECRET_ACCESS_KEY. `just run` and `just upload` load them from SOPS.
 ";
 
-/// Ring buffer capacity in samples. At 48kHz × 4ch that is ~4 seconds of slack
-/// between the realtime callback and the writer thread — generous, because the
-/// cost of overrun is corrupt audio and the cost of the memory is 3MB.
-const RING_SAMPLES: usize = SAMPLE_RATE_HINT * 4 * 4;
-const SAMPLE_RATE_HINT: usize = 48_000;
-
-/// Context for a failed `capture::start`. The macOS text is the original; the
-/// Linux text points at the PipeWire daemon instead of TCC consent.
-#[cfg(target_os = "macos")]
-const CAPTURE_START_HINT: &str = "starting audio capture — if this is a permissions failure, see the README \
-     section on TCC consent and codesigning";
-#[cfg(not(target_os = "macos"))]
-const CAPTURE_START_HINT: &str = "starting audio capture — if PipeWire is not running, or has no default \
-     sink or source, see the README section on Linux";
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "flat CLI dispatch followed by session setup; reads top to bottom"
-)]
 /// Runs meetrs with the process arguments.
 ///
 /// # Errors
@@ -142,164 +123,52 @@ pub fn run() -> Result<()> {
         return check();
     }
 
-    // Built before anything is recorded. A missing credential only switches
-    // uploads off, with a warning: the recording matters more than the copy.
-    let uploader = uploader_from_config().map(std::sync::Arc::new);
-
-    // Fail before touching the terminal, so errors are readable.
-    let started = jiff::ZonedDateTime::now();
-    let dir = types::session_dir(&started)?;
-    std::fs::create_dir_all(&dir)
-        .with_context(|| format!("creating session dir {}", dir.display()))?;
-
-    // Fetch the model before the TUI takes the screen, so first-run download
-    // progress is plain readable stdout rather than fighting the alternate
-    // screen. Steady state is a checksum check and no network at all.
-    let model = model::ensure(|done, total| {
-        match done.saturating_mul(100).checked_div(total) {
-            Some(pct) => eprint!("\rdownloading model… {pct}%"),
-            // total==0 means the server sent no Content-Length.
-            None => eprint!("\rdownloading model… {done} bytes"),
+    // Model download progress goes to stderr before the TUI takes the screen,
+    // so first-run progress is plain readable text.
+    let mut downloading = false;
+    let mut note = |n: Note| match n {
+        Note::Info(msg) => {
+            if std::mem::take(&mut downloading) {
+                eprintln!();
+            }
+            println!("{msg}");
         }
-    })
-    .context("obtaining a Whisper model")?;
-    eprintln!();
-
-    // Create and migrate the index once, here, before any worker thread opens
-    // it. Failing to index is not worth aborting a recording over, so this warns
-    // rather than returning — but it warns to stdout, before the TUI exists.
-    if let Err(e) = db::init() {
-        eprintln!(
-            "meetrs: search index unavailable ({e:#}); recording anyway, run --reindex later"
-        );
-    }
-
-    let opts = capture::Options::from_config(&config::get().audio);
-    let (info, mut consumer) = capture::start(RING_SAMPLES, &opts).context(CAPTURE_START_HINT)?;
-
-    // Before the TUI takes the screen, while errors are still readable: confirm
-    // this session will actually capture something. Non-destructive, so the
-    // recording still starts at t=0.
-    if let Err(e) = preflight(&mut consumer, info, opts.system_audio) {
-        // Tear the aggregate device back down and take the session directory with
-        // it: nothing was recorded, and a refused launch should not leave an empty
-        // directory behind every time. `remove_dir` only removes it when empty, so
-        // this can never discard audio.
-        capture::stop();
-        let _ = std::fs::remove_dir(&dir);
-        return Err(e);
-    }
-
-    let (tx, rx) = mpsc::channel();
-    // Chunks are queued here the moment they are fsynced, so transcription of
-    // chunk 0 overlaps recording of chunk 1 rather than waiting for the session
-    // to end.
-    let (jobs_tx, jobs_rx) = mpsc::channel();
-    let stop = chunk::StopFlag::new();
-
-    // Both worker threads report to the same UI channel.
-    let asr_tx = tx.clone();
-
-    let writer = {
-        let dir = dir.clone();
-        let stop = stop.clone();
-        std::thread::Builder::new()
-            .name("meetrs-writer".into())
-            .spawn(move || chunk::run(consumer, info, dir, tx, jobs_tx, stop))
-            .context("spawning writer thread")?
+        Note::Warning(msg) => {
+            if std::mem::take(&mut downloading) {
+                eprintln!();
+            }
+            eprintln!("meetrs: {msg}");
+        }
+        Note::Download { done, total } => {
+            downloading = true;
+            match done.saturating_mul(100).checked_div(total) {
+                Some(pct) => eprint!("\rdownloading model… {pct}%"),
+                // total==0 means the server sent no Content-Length.
+                None => eprint!("\rdownloading model… {done} bytes"),
+            }
+        }
     };
 
-    let asr = std::thread::Builder::new()
-        .name("meetrs-transcribe".into())
-        .spawn(move || transcribe::run(jobs_rx, model, asr_tx))
-        .context("spawning transcribe thread")?;
+    // Fails before touching the terminal, so errors are readable.
+    let (recording, rx) = session::start(&mut note)?;
+    if let Some(warning) = recording.warning {
+        eprintln!("meetrs: {warning}");
+        // The TUI clears the screen the instant it starts, so a warning printed
+        // and immediately painted over is a warning nobody reads.
+        std::thread::sleep(Duration::from_millis(2500));
+    }
 
-    // Periodic uploads of whatever has changed, so a crash loses at most one
-    // interval. They run beside recording and never block it.
-    let periodic = match &uploader {
-        Some(u) => {
-            let interval = Duration::from_secs(config::get().upload.r2.interval_secs);
-            let root = types::recordings_dir()?;
-            let since = dir
-                .file_name()
-                .map_or_default(|n| n.to_string_lossy().into_owned());
-            Some(r2::spawn_periodic(
-                std::sync::Arc::clone(u),
-                root,
-                since,
-                interval,
-            )?)
-        }
-        None => None,
-    };
-
-    let outcome = ui::run(&rx, &dir, &info, &stop);
+    let outcome = ui::run(&rx, &recording.dir, &recording.info, &recording.stop);
 
     // Always stop capture and the writer and join, even if the UI failed, so
-    // the aggregate device is torn down and the current chunk closes.
-    capture::stop();
-    stop.stop();
-    let write_result = writer
-        .join()
-        .map_err(|_| anyhow::anyhow!("writer thread panicked"))?;
-
-    // Stop periodic uploads before anything is printed, so their errors can't
-    // land on the TUI. The final pass below reuses what they already sent.
-    let (periodic_errors, mut sent) = match periodic {
-        Some(p) => {
-            let r = p.finish();
-            (r.errors, r.sent)
-        }
-        None => (Vec::new(), r2::Sent::new()),
-    };
-    for e in &periodic_errors {
-        eprintln!("meetrs: upload during recording: {e}");
-    }
+    // the capture device is torn down and the current chunk closes. Periodic
+    // upload errors are printed here, after the TUI has restored the terminal.
+    let stopped = recording.stop(&mut note)?;
 
     // Restore the terminal before reporting anything.
     outcome?;
-    let summary = write_result?;
-
-    // The writer has dropped its jobs sender by now, so the transcriber will
-    // finish its queue and exit. Wait for it: the audio is already safe, but
-    // silently discarding queued transcription would be a surprise. Recording
-    // is the guarantee, transcription is best-effort — so a failure here is
-    // reported, not propagated.
-    println!(
-        "{} chunk(s), {:.1}s total — finishing transcription…",
-        summary.chunks,
-        summary.total.as_secs_f32()
-    );
-    let transcribed_cleanly = match asr.join() {
-        Ok(Ok(())) => true,
-        Ok(Err(e)) => {
-            eprintln!("transcription ended early: {e:#}");
-            false
-        }
-        Err(_) => {
-            eprintln!("transcription thread panicked; audio is still intact");
-            false
-        }
-    };
-
-    // Compress only what has actually been transcribed. If transcription bailed
-    // out, some chunk may still need its float WAV for a retry, so the audio
-    // stays exactly as recorded.
-    if transcribed_cleanly {
-        for session in &summary.sessions {
-            compress_session(session);
-        }
-    } else {
-        eprintln!("skipping compression: chunks may still need re-transcribing");
-    }
-
-    // Upload whatever is on disk, whether or not transcription finished: the
-    // audio is the part worth keeping off this machine.
-    if let Some(uploader) = &uploader {
-        upload_sessions(uploader, &summary.sessions, &mut sent);
-    }
-
-    for session in &summary.sessions {
+    let sessions = stopped.finish(&mut note)?;
+    for session in &sessions {
         println!("{}", session.display());
     }
     Ok(())
@@ -363,33 +232,6 @@ fn compress_old(dirs: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// The R2 uploader, if `upload.r2` is enabled in the config. Credentials come
-/// from the environment. When they are missing, uploads are switched off with a
-/// warning and recording goes ahead. Problems in the config file itself are
-/// still fatal, since those are mistakes the user made in writing it.
-fn uploader_from_config() -> Option<r2::Uploader> {
-    let cfg = &config::get().upload.r2;
-    if !cfg.enabled {
-        return None;
-    }
-    let creds = match r2::Credentials::from_env() {
-        Ok(creds) => creds,
-        Err(e) => {
-            eprintln!("meetrs: warning: R2 upload is off, recording without it ({e:#})");
-            return None;
-        }
-    };
-    Some(r2::Uploader::new(r2_target(cfg), creds))
-}
-
-fn r2_target(cfg: &config::R2Upload) -> r2::Target {
-    r2::Target::new(
-        cfg.account_id.as_deref().unwrap_or(""),
-        cfg.bucket.as_deref().unwrap_or(""),
-        &cfg.prefix,
-    )
-}
-
 /// `--upload [dir...]`: send session directories to R2 now, the same way the
 /// recorder does during and after a run. With no arguments it sends every
 /// session under `~/.meetrs/recordings`. Unlike recording, this is explicit, so
@@ -403,7 +245,7 @@ fn upload_old(dirs: &[String]) -> Result<()> {
         config::path()?.display()
     );
     let creds = r2::Credentials::from_env().context("R2 credentials are needed to upload")?;
-    let uploader = r2::Uploader::new(r2_target(cfg), creds);
+    let uploader = r2::Uploader::new(session::r2_target(cfg), creds);
 
     let sessions: Vec<std::path::PathBuf> = if dirs.is_empty() {
         compress::sessions()?
@@ -452,42 +294,6 @@ fn upload_old(dirs: &[String]) -> Result<()> {
         "{failures} upload error(s); re-run to retry them"
     );
     Ok(())
-}
-
-/// Final upload after the recording and compression are done. Anything the
-/// periodic passes already sent and that has not changed is skipped. What is
-/// left is what changed afterwards: the compressed FLACs, and the transcript
-/// after its last chunk. A failure is reported. The audio stays on disk.
-fn upload_sessions(uploader: &r2::Uploader, sessions: &[std::path::PathBuf], sent: &mut r2::Sent) {
-    let errors = uploader.upload_pass(sessions, None, sent, None);
-    for e in &errors {
-        eprintln!("meetrs: upload failed: {e}");
-    }
-    if errors.is_empty() && !sessions.is_empty() {
-        println!(
-            "uploaded {} session(s) to bucket {}",
-            sessions.len(),
-            uploader.target.bucket
-        );
-    }
-}
-
-/// Shrink the session's WAVs to FLAC. Recording and transcription are already
-/// done and durable by this point, so nothing here is worth failing over — a
-/// problem costs disk space, never audio.
-fn compress_session(dir: &std::path::Path) {
-    let mut warn = |msg: String| eprintln!("meetrs: {msg}");
-    match compress::run(dir, &mut warn) {
-        Ok(s) if s.files > 0 => println!(
-            "compressed {} chunk(s) to FLAC: {:.1} MB → {:.1} MB ({:.0}% smaller)",
-            s.files,
-            s.before as f64 / 1e6,
-            s.after as f64 / 1e6,
-            s.percent_saved()
-        ),
-        Ok(_) => {}
-        Err(e) => eprintln!("meetrs: compression skipped: {e:#}"),
-    }
 }
 
 /// Small helper the UI uses to bound its redraw rate.
@@ -618,17 +424,17 @@ fn observe_opening(
 }
 
 /// Refuse to start a recording that is provably going to capture nothing, and
-/// warn where the cause is genuinely ambiguous.
+/// return a warning where the cause is genuinely ambiguous.
 ///
 /// The aggregate is mic-driven (tap autostart is off, see capture.rs), so cycles
 /// arrive whether or not anything is playing, and a quiet system tap shows up as
 /// zero-filled system channels rather than as no callbacks at all. That is what
 /// makes an empty first second provable rather than ambiguous.
-fn preflight(
+pub(crate) fn preflight(
     consumer: &mut rtrb::Consumer<f32>,
     info: types::CaptureInfo,
     system_audio: bool,
-) -> Result<()> {
+) -> Result<Option<&'static str>> {
     // The failure this exists to catch: with TCC attributing us to the terminal,
     // the tap is refused and the whole session is silence. Always fatal, and
     // cheap to check — no waiting on audio. See src/tcc.rs.
@@ -645,14 +451,7 @@ fn preflight(
     }
 
     let opening = observe_opening(consumer, info, system_audio);
-
-    if let Some(warning) = judge(opening, system_audio)? {
-        eprintln!("meetrs: {warning}");
-        // The TUI clears the screen the instant it starts, so a warning printed
-        // and immediately painted over is a warning nobody reads.
-        std::thread::sleep(Duration::from_millis(2500));
-    }
-    Ok(())
+    judge(opening, system_audio)
 }
 
 // Platform wording for the opening checks. The macOS text is the original; the

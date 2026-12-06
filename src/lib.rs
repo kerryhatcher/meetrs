@@ -17,6 +17,7 @@ mod db;
 mod lock;
 mod model;
 mod r2;
+mod session;
 #[cfg(target_os = "macos")]
 #[expect(
     unsafe_code,

@@ -135,6 +135,10 @@ linted and tested.
 
 The first manual `cargo publish` is done (0.3.0, 2026-12-05).
 
-Still to do by the maintainer (see `docs/releasing.md`): crates.io Trusted Publishing, the release GitHub App (its
-`RELEASE_APP_CLIENT_ID` variable and `RELEASE_APP_PRIVATE_KEY` secret, and a
-bypass entry in the `v*` tag ruleset), and turning on code scanning.
+crates.io Trusted Publishing is set up (2026-12-06) for `release-plz.yml`
+and the `release` environment.
+
+Still to do by the maintainer (see `docs/releasing.md`): the release GitHub
+App (its `RELEASE_APP_CLIENT_ID` variable and `RELEASE_APP_PRIVATE_KEY`
+secret, and a bypass entry in the `v*` tag ruleset), and turning on code
+scanning.

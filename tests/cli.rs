@@ -152,7 +152,10 @@ fn help_text_snapshot() {
 #[test]
 fn generated_config_template_snapshot() {
     let home = TempDir::new().unwrap();
-    let out = meetrs(home.path()).args(["--search", "x"]).output().unwrap();
+    let out = meetrs(home.path())
+        .args(["--search", "x"])
+        .output()
+        .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
     let template = std::fs::read_to_string(home.path().join(".meetrs/config.toml")).unwrap();
     insta::assert_snapshot!(template);

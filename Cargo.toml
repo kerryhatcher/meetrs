@@ -72,6 +72,19 @@ serde_json = "1.0.151"
 # TOML for ~/.meetrs/config.toml.
 toml = "1.2.1"
 jiff = "1.1.0"
+# The desktop app (src/gui, the meetrs-gui binary), behind the `gui` feature.
+# Software rendering (tiny-skia) instead of wgpu: the app is a few meters, lists
+# and forms, and wgpu would add a large GPU stack for no visible gain. smol is
+# the executor for iced's timer subscription.
+iced = { version = "0.14.0", optional = true, default-features = false, features = [
+    "tiny-skia",
+    "x11",
+    "wayland",
+    "thread-pool",
+    "crisp",
+    "linux-theme-detection",
+    "smol",
+] }
 toml_edit = { version = "0.25.21", default-features = false, features = ["parse", "display"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -115,8 +128,18 @@ default = []
 vulkan = ["whisper-rs/vulkan"]
 # The iced desktop app, meetrs-gui. Off by default so the terminal recorder
 # builds without a GUI toolkit.
-gui = []
+gui = ["dep:iced"]
 cuda = ["whisper-rs/cuda"]
+
+[[bin]]
+name = "meetrs"
+path = "src/main.rs"
+
+# cargo run --release --features gui --bin meetrs-gui
+[[bin]]
+name = "meetrs-gui"
+path = "src/bin/meetrs-gui.rs"
+required-features = ["gui"]
 
 [profile.release]
 # An unwind across the Core Audio IOProc FFI boundary is not sound. The callback

@@ -33,12 +33,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # --all-features would add cuda, which needs the CUDA SDK.
+          # --all-features would add cuda, which needs the CUDA SDK. gui adds
+          # meetrs-gui (iced), so the desktop app is linted on both platforms.
           - os: ubuntu-latest
-            features: --features vulkan
+            features: --features vulkan,gui
           # macOS-only code (Core Audio, TCC) is linted only here.
           - os: macos-latest
-            features: ""
+            features: --features gui
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -91,9 +92,12 @@ jobs:
         with:
           tool: cargo-nextest
       - run: cargo nextest run --locked
-      - name: cargo nextest run --features vulkan (linux)
+      - name: cargo nextest run --features vulkan,gui (linux)
         if: runner.os == 'Linux'
-        run: cargo nextest run --locked --features vulkan
+        run: cargo nextest run --locked --features vulkan,gui
+      - name: cargo nextest run --features gui (macos)
+        if: runner.os == 'macOS'
+        run: cargo nextest run --locked --features gui
       - run: cargo test --doc --locked
 
   msrv:

@@ -35,9 +35,9 @@ const CHUNK_HISTORY: usize = 50;
 /// would otherwise grow this without limit — transcript.md is the full record.
 const TRANSCRIPT_HISTORY: usize = 200;
 
-const FLOOR_DB: f32 = -60.0;
+pub(crate) const FLOOR_DB: f32 = -60.0;
 
-fn to_dbfs(rms: f32) -> f32 {
+pub(crate) fn to_dbfs(rms: f32) -> f32 {
     if rms <= 0.0 {
         FLOOR_DB
     } else {

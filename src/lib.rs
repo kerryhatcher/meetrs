@@ -5,9 +5,10 @@
 //! transcribes each chunk locally as soon as it lands. State and a full-text
 //! index over transcripts live in SQLite at `~/.meetrs/meetrs.db`.
 //!
-//! The library exists so the binary stays a thin wrapper and so the code can be
-//! tested as a library. Its only public API is [`cli::run`]; every other module
-//! is internal and carries no semver promise.
+//! The library exists so the binaries stay thin wrappers and so the code can be
+//! tested as a library. Its only public API is [`cli::run`] and, with the `gui`
+//! feature, [`gui::run`]; every other module is internal and carries no semver
+//! promise.
 mod capture;
 mod chunk;
 mod compress;
@@ -30,3 +31,5 @@ mod ui;
 mod vad;
 
 pub mod cli;
+#[cfg(feature = "gui")]
+pub mod gui;

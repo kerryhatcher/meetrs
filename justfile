@@ -90,6 +90,10 @@ run: build
     sops decrypt "$secrets" >/dev/null 2>&1 || start_without_uploads "could not decrypt $secrets"
     exec sops exec-env "$secrets" "\"$app\""
 
+# build and launch the desktop app, meetrs-gui (same config and recordings as the TUI)
+gui:
+    cargo run --release --locked --features "gui{{ if gpu_features != "" { "," + gpu_features } else { "" } }}" --bin meetrs-gui
+
 # build, bundle if needed, and run headless calibration (sets MEETRS_SILENCE_RMS)
 [macos]
 check: bundle
@@ -244,9 +248,10 @@ install: build
 signing-cert:
     ./scripts/signing-cert.sh
 
-# GPU features to check. `--all-features` would add `cuda`, which needs the CUDA
-# SDK, so the quality gate uses vulkan on Linux and the default (Metal) on macOS.
-check_features := if os() == "linux" { "--features vulkan" } else { "" }
+# Features to check. `--all-features` would add `cuda`, which needs the CUDA
+# SDK, so the quality gate uses vulkan on Linux and the default (Metal) on macOS,
+# plus `gui` (meetrs-gui) on both.
+check_features := if os() == "linux" { "--features vulkan,gui" } else { "--features gui" }
 # MSRV from Cargo.toml, so the recipe and the manifest cannot drift.
 msrv_version := `sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml`
 

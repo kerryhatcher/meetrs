@@ -34,7 +34,7 @@ claxon = "0.4.3"
 # Deterministic sentence-boundary detection, capitalization, and punctuation
 # restoration for the human-readable transcript. Zero transitive deps, no models,
 # no network. https://github.com/kerryhatcher/crustytts
-crustytts-core = "0.3.4"
+crustytts-core = "0.4.0"
 crustytts-sentence = "0.3.4"
 # default-features = false: the embedded word list + edit-distance correction is
 # all we want. The default `full` feature adds symspell/spellbook/nlprule (each

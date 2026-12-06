@@ -55,7 +55,7 @@ confidence-threshold = 0.93
 
 # A single crate under a license not in `allow`, scoped to that crate.
 # arrayref (BSD-2-Clause, permissive) comes only from tiny-skia, the renderer
-# of the optional `gui` feature (meetrs-gui).
+# of the unshipped `meetrs-gui` crate.
 [[licenses.exceptions]]
 crate = "arrayref"
 allow = ["BSD-2-Clause"]

@@ -1,4 +1,8 @@
 
 # cargo-vet audits file
 
-[audits]
+[[audits.toml_edit]]
+who = "meetrs maintainers"
+criteria = "safe-to-deploy"
+version = "0.25.21+spec-1.1.0"
+notes = "Pure-Rust format-preserving TOML parser/editor from the toml-rs organization. Used only by config::save to update local ~/.meetrs/config.toml; all transitive dependencies (indexmap, winnow, toml_parser, toml_writer, toml_datetime) are already vetted or exempted at safe-to-deploy."

@@ -1,10 +1,11 @@
 //! Command-line entry point: argument dispatch and the recording session.
 
-use crate::session::{self, Note, RING_SAMPLES};
-#[cfg(target_os = "macos")]
-use crate::tcc;
-use crate::{capture, compress, config, db, lock, r2, types, ui};
+use crate::ui;
 use anyhow::{Context, Result};
+use meetrs_core::session::{self, Note, RING_SAMPLES};
+#[cfg(target_os = "macos")]
+use meetrs_core::tcc;
+use meetrs_core::{capture, compress, config, db, lock, r2, transcribe};
 use std::time::Duration;
 
 /// Flags the first argument may be. Anything else starting with `-` is an error.
@@ -117,7 +118,7 @@ pub fn run() -> Result<()> {
     // the TUI's alternate screen. This reroutes them into the `log` crate, and
     // since no `log` backend is enabled they go nowhere. Must happen before any
     // WhisperContext is created.
-    whisper_rs::install_logging_hooks();
+    meetrs_core::transcribe::install_logging_hooks();
 
     if std::env::args().any(|a| a == "--check") {
         return check();
@@ -296,9 +297,6 @@ fn upload_old(dirs: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Small helper the UI uses to bound its redraw rate.
-pub const FRAME: Duration = Duration::from_millis(50);
-
 /// `--search <fts5 query>`: full-text search across every transcript.
 fn search(query: &str) -> Result<()> {
     if query.trim().is_empty() {
@@ -319,7 +317,7 @@ fn search(query: &str) -> Result<()> {
             h.started_at,
             fmt_hms(h.start_secs),
             h.chunk_index,
-            crate::transcribe::speaker_label(&h.leg, h.turn),
+            transcribe::speaker_label(&h.leg, h.turn),
             h.snippet.replace('\n', " "),
             h.session_dir
         );
@@ -346,203 +344,6 @@ fn reindex() -> Result<()> {
 fn fmt_hms(secs: f64) -> String {
     let s = secs.max(0.0) as u64;
     format!("{:02}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
-}
-
-/// How long the launch preflight watches the stream. Long enough to see audio
-/// flowing, short enough not to feel like a stall when nothing is playing.
-const PREFLIGHT_WINDOW: Duration = Duration::from_millis(1000);
-
-/// What the opening moments of the stream looked like, per leg.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Opening {
-    frames: usize,
-    mic_signal: bool,
-    system_signal: bool,
-}
-
-/// Classify interleaved samples by leg, counting a leg as live once any sample on
-/// it is non-zero. Bit-exact zero is the signal here: a denied mic or a refused
-/// tap both deliver *digital* silence, which a real microphone never does.
-fn summarize<'a>(samples: impl Iterator<Item = &'a f32>, info: types::CaptureInfo) -> Opening {
-    let channels = info.channels as usize;
-    let mut opening = Opening {
-        frames: 0,
-        mic_signal: false,
-        system_signal: false,
-    };
-    let mut count = 0usize;
-    for (i, sample) in samples.enumerate() {
-        count = i + 1;
-        if *sample == 0.0 {
-            continue;
-        }
-        let channel = u16::try_from(i % channels).unwrap_or(u16::MAX);
-        if channel >= info.mic_channels.0 && channel <= info.mic_channels.1 {
-            opening.mic_signal = true;
-        } else if channel >= info.system_channels.0 && channel <= info.system_channels.1 {
-            opening.system_signal = true;
-        }
-    }
-    opening.frames = count / channels;
-    opening
-}
-
-/// Watch the start of the stream *without consuming it*, so the recording still
-/// contains everything from t=0. Returns as soon as both legs have shown signal,
-/// or when the window closes.
-fn observe_opening(
-    consumer: &mut rtrb::Consumer<f32>,
-    info: types::CaptureInfo,
-    system_audio: bool,
-) -> Opening {
-    let channels = info.channels as usize;
-    let deadline = std::time::Instant::now() + PREFLIGHT_WINDOW;
-    let mut opening = Opening {
-        frames: 0,
-        mic_signal: false,
-        system_signal: false,
-    };
-    while std::time::Instant::now() < deadline {
-        let frames = consumer.slots() / channels;
-        if frames > 0 {
-            // Re-read from the same position every pass: a ReadChunk that is
-            // dropped without commit()/commit_all() leaves the data in the ring,
-            // so the writer thread still gets these samples (see tests).
-            if let Ok(chunk) = consumer.read_chunk(frames * channels) {
-                let (a, b) = chunk.as_slices();
-                opening = summarize(a.iter().chain(b.iter()), info);
-                // With system audio off its leg is zeros by design, so the mic
-                // alone settles it.
-                if opening.mic_signal && (opening.system_signal || !system_audio) {
-                    break;
-                }
-            }
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    opening
-}
-
-/// Refuse to start a recording that is provably going to capture nothing, and
-/// return a warning where the cause is genuinely ambiguous.
-///
-/// The aggregate is mic-driven (tap autostart is off, see capture.rs), so cycles
-/// arrive whether or not anything is playing, and a quiet system tap shows up as
-/// zero-filled system channels rather than as no callbacks at all. That is what
-/// makes an empty first second provable rather than ambiguous.
-pub(crate) fn preflight(
-    consumer: &mut rtrb::Consumer<f32>,
-    info: types::CaptureInfo,
-    system_audio: bool,
-) -> Result<Option<&'static str>> {
-    // The failure this exists to catch: with TCC attributing us to the terminal,
-    // the tap is refused and the whole session is silence. Always fatal, and
-    // cheap to check — no waiting on audio. See src/tcc.rs.
-    #[cfg(target_os = "macos")]
-    if let Some((pid, path)) = tcc::foreign_responsible_process() {
-        anyhow::bail!(
-            "TCC is attributing this process to {} (pid {}) rather than to meetrs, so \
-             system audio will be refused and the recording would be silent.\n\
-             Run the installed bundle (`just install`, then `meetrs`) so meetrs is its \
-             own subject.",
-            path.display(),
-            pid
-        );
-    }
-
-    let opening = observe_opening(consumer, info, system_audio);
-    judge(opening, system_audio)
-}
-
-// Platform wording for the opening checks. The macOS text is the original; the
-// Linux text describes PipeWire (see the capture/linux.rs module docs), which has
-// no consent prompts, no IOProc and no per-app tap.
-
-#[cfg(target_os = "macos")]
-const NO_AUDIO_FIRST_SECOND: &str = "no audio arrived in the first second, so this recording would contain \
-     nothing.\n\
-     The microphone drives capture even with nothing playing, so the audio device \
-     never started or its consent was refused. Run `just check` to see why the \
-     IOProc delivered nothing.";
-#[cfg(not(target_os = "macos"))]
-const NO_AUDIO_FIRST_SECOND: &str = "no audio arrived in the first second, so this recording would contain \
-     nothing.\n\
-     Both streams started, but PipeWire delivered no audio to either of them. Check that \
-     the PipeWire daemon is running and that the default source and sink exist: \
-     `wpctl status` lists both under Audio. Then run `just check`.";
-
-#[cfg(target_os = "macos")]
-const BOTH_LEGS_SILENT: &str = "capture is running but every sample on both legs is bit-exact zero, so this \
-     recording would contain nothing.\n\
-     A real microphone never delivers digital silence: consent was denied, or the \
-     mic is muted. Check System Settings > Privacy & Security > Microphone and \
-     Screen & System Audio Recording, then run `just check` with audio playing.";
-#[cfg(not(target_os = "macos"))]
-const BOTH_LEGS_SILENT: &str = "capture is running but every sample on both legs is bit-exact zero, so this \
-     recording would contain nothing.\n\
-     A live microphone does not produce digital silence, so the likely causes are that \
-     the default source is muted or is not your microphone. Check `wpctl status` for the \
-     default source and its mute state, then run `just check` with audio playing.";
-
-#[cfg(target_os = "macos")]
-const MIC_ONLY_SILENT: &str = "system audio is off and the microphone is bit-exact zero, so this recording \
-     would contain nothing.\n\
-     A real microphone never delivers digital silence: consent was denied, the mic is \
-     muted, or the chosen input device is not a working microphone. Check System \
-     Settings > Privacy & Security > Microphone and the input device in meetrs-gui's \
-     settings.";
-#[cfg(not(target_os = "macos"))]
-const MIC_ONLY_SILENT: &str = "system audio is off and the microphone is bit-exact zero, so this recording \
-     would contain nothing.\n\
-     A live microphone does not produce digital silence, so the likely causes are that \
-     the source is muted or is not your microphone. Check `wpctl status` and the input \
-     device chosen in meetrs-gui's settings or config.toml.";
-
-#[cfg(target_os = "macos")]
-const MIC_SILENT_WARNING: &str = "the microphone leg is bit-exact zero while system audio flows — the mic is \
-     muted or its consent was denied. System audio will still be recorded.";
-#[cfg(not(target_os = "macos"))]
-const MIC_SILENT_WARNING: &str = "the microphone leg is bit-exact zero while system audio flows — the default \
-     source is muted or is not your microphone. System audio will still be recorded.";
-
-#[cfg(target_os = "macos")]
-const SYSTEM_SILENT_WARNING: &str = "system audio is bit-exact zero while the mic flows. Expected if nothing is \
-     playing yet; otherwise the tap was refused.";
-#[cfg(not(target_os = "macos"))]
-const SYSTEM_SILENT_WARNING: &str = "system audio is bit-exact zero while the mic flows. Expected if nothing is \
-     playing yet. Otherwise the output you hear is not the default sink, or the default \
-     sink changed after start: meetrs stays bound to the sink that was default at start.";
-
-/// What the opening of the stream means for the session: an error when it would
-/// provably record nothing, a warning when a leg looks wrong, `None` when healthy.
-/// With `system_audio` off the system leg is silent by design, so only the mic
-/// is judged.
-fn judge(opening: Opening, system_audio: bool) -> Result<Option<&'static str>> {
-    // Fatal now that the mic drives capture: with tap autostart off, cycles run
-    // whether or not anything is playing, so an empty first second is never the
-    // benign "meeting hasn't started" case. It is a device that never ran.
-    if opening.frames == 0 {
-        anyhow::bail!(NO_AUDIO_FIRST_SECOND);
-    }
-
-    if !system_audio {
-        if !opening.mic_signal {
-            anyhow::bail!(MIC_ONLY_SILENT);
-        }
-        return Ok(None);
-    }
-
-    if !opening.mic_signal && !opening.system_signal {
-        anyhow::bail!(BOTH_LEGS_SILENT);
-    }
-
-    Ok(if !opening.mic_signal {
-        Some(MIC_SILENT_WARNING)
-    } else if !opening.system_signal {
-        Some(SYSTEM_SILENT_WARNING)
-    } else {
-        None
-    })
 }
 
 // Why `--check` got no frames, once it has ruled out "no callbacks at all". The
@@ -752,129 +553,12 @@ fn attribution_note() -> String {
     String::new()
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "macos")))]
 mod tests {
-    use super::{Opening, judge, summarize};
-    use crate::types::CaptureInfo;
-
-    /// 1 mic channel + 2 system channels, the layout this machine negotiates.
-    fn info() -> CaptureInfo {
-        CaptureInfo {
-            channels: 3,
-            sample_rate: 48_000,
-            mic_channels: (0, 0),
-            system_channels: (1, 2),
-        }
-    }
-
-    #[test]
-    fn digital_silence_shows_no_signal_on_either_leg() {
-        let samples = [0.0f32; 3 * 10];
-        assert_eq!(
-            summarize(samples.iter(), info()),
-            Opening {
-                frames: 10,
-                mic_signal: false,
-                system_signal: false
-            }
-        );
-    }
-
-    #[test]
-    fn a_live_mic_with_a_refused_tap_is_told_apart() {
-        // channel 0 (mic) has signal, channels 1-2 (tap) are bit-exact zero:
-        // exactly the shape a denied process tap produces.
-        let samples: Vec<f32> = (0..10).flat_map(|_| [0.02, 0.0, 0.0]).collect();
-        let opening = summarize(samples.iter(), info());
-        assert_eq!(opening.frames, 10);
-        assert!(opening.mic_signal);
-        assert!(!opening.system_signal);
-    }
-
-    #[test]
-    fn a_muted_mic_with_live_system_audio_is_told_apart() {
-        let samples: Vec<f32> = (0..10).flat_map(|_| [0.0, -0.3, 0.4]).collect();
-        let opening = summarize(samples.iter(), info());
-        assert!(!opening.mic_signal);
-        assert!(opening.system_signal);
-    }
-
-    #[test]
-    fn a_partial_trailing_frame_is_not_counted() {
-        // 3 whole frames plus one stray sample.
-        let samples = [0.1f32; 3 * 3 + 1];
-        assert_eq!(summarize(samples.iter(), info()).frames, 3);
-    }
-
-    /// The mic drives capture even with nothing playing (tap autostart is off),
-    /// so a second with no frames at all means the device never ran. Starting the
-    /// session anyway is how three empty recordings happened on 2026-10-08.
-    #[test]
-    fn no_frames_at_all_refuses_the_session() {
-        let opening = Opening {
-            frames: 0,
-            mic_signal: false,
-            system_signal: false,
-        };
-        assert!(judge(opening, true).is_err());
-    }
-
-    /// Nothing playing is the normal state before a meeting: the mic flows and
-    /// the tap is zero-filled. That must start the session, not refuse it.
-    #[test]
-    fn a_live_mic_with_nothing_playing_still_starts() {
-        let opening = Opening {
-            frames: 48_000,
-            mic_signal: true,
-            system_signal: false,
-        };
-        assert!(matches!(judge(opening, true), Ok(Some(_))));
-    }
-
-    /// With system audio off its leg is zeros by design: a live mic starts with
-    /// no warning, and a silent mic is a recording of nothing.
-    #[test]
-    fn with_system_audio_off_only_the_mic_is_judged() {
-        let opening = |mic| Opening {
-            frames: 48_000,
-            mic_signal: mic,
-            system_signal: false,
-        };
-        assert!(matches!(judge(opening(true), false), Ok(None)));
-        assert!(judge(opening(false), false).is_err());
-    }
-
-    /// The preflight reads the ring buffer and deliberately does not commit, so
-    /// that the writer thread still receives the opening samples. That only holds
-    /// because an uncommitted `ReadChunk` leaves the data in place — if rtrb ever
-    /// changed that, the recording would silently lose its first second.
-    #[test]
-    fn reading_a_chunk_without_committing_consumes_nothing() {
-        let (mut producer, mut consumer) = rtrb::RingBuffer::<f32>::new(16);
-        for i in 0..9 {
-            producer.push(i as f32).unwrap();
-        }
-        assert_eq!(consumer.slots(), 9);
-
-        {
-            let chunk = consumer.read_chunk(9).unwrap();
-            let (a, b) = chunk.as_slices();
-            assert_eq!(a.iter().chain(b.iter()).count(), 9);
-            // dropped here, uncommitted
-        }
-        assert_eq!(consumer.slots(), 9, "uncommitted read must not consume");
-
-        // And committing still works afterwards, so the writer is unaffected.
-        let chunk = consumer.read_chunk(9).unwrap();
-        chunk.commit_all();
-        assert_eq!(consumer.slots(), 0);
-    }
-
-    /// On Linux, none of the user-facing preflight text may name macOS machinery:
+    /// On Linux, none of the user-facing `--check` text may name macOS machinery:
     /// there is no IOProc, no consent prompt and no System Settings pane here.
-    #[cfg(not(target_os = "macos"))]
     #[test]
-    fn linux_preflight_text_names_no_macos_machinery() {
+    fn linux_check_text_names_no_macos_machinery() {
         const MACOS_TERMS: &[&str] = &[
             "IOProc",
             "consent",
@@ -884,37 +568,11 @@ mod tests {
             "tap",
             "TCC",
         ];
-        let silent = |mic, system| Opening {
-            frames: 48_000,
-            mic_signal: mic,
-            system_signal: system,
-        };
-        let mut messages = vec![
-            judge(
-                Opening {
-                    frames: 0,
-                    mic_signal: false,
-                    system_signal: false,
-                },
-                true,
-            )
-            .unwrap_err()
-            .to_string(),
-            judge(silent(false, false), true).unwrap_err().to_string(),
-            judge(silent(false, false), false).unwrap_err().to_string(),
-        ];
-        messages.extend(judge(silent(false, true), true).unwrap().map(str::to_owned));
-        messages.extend(judge(silent(true, false), true).unwrap().map(str::to_owned));
-        messages.extend(
-            [
-                super::NO_FRAMES_SHAPE,
-                super::NO_FRAMES_EMPTY,
-                super::NO_FRAMES_OTHER,
-            ]
-            .map(str::to_owned),
-        );
-
-        for msg in &messages {
+        for msg in [
+            super::NO_FRAMES_SHAPE,
+            super::NO_FRAMES_EMPTY,
+            super::NO_FRAMES_OTHER,
+        ] {
             for term in MACOS_TERMS {
                 assert!(!msg.contains(term), "{term:?} in linux text: {msg}");
             }

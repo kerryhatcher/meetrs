@@ -567,10 +567,6 @@ fn discover_input_streams(device_id: AudioObjectID) -> Result<Vec<AudioObjectID>
 
 /// Every input device Core Audio knows, by UID, plus the current default.
 /// A device counts as an input when it has at least one input stream.
-#[cfg_attr(
-    not(feature = "gui"),
-    expect(dead_code, reason = "only meetrs-gui lists devices")
-)]
 pub fn list_input_devices() -> Result<DeviceList> {
     let ids = get_id_list(
         kAudioObjectSystemObject as AudioObjectID,

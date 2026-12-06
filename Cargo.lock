@@ -2362,9 +2362,22 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
+ "crossterm",
+ "insta",
+ "meetrs-core",
+ "proptest",
+ "ratatui",
+ "rtrb",
+ "tempfile",
+]
+
+[[package]]
+name = "meetrs-core"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
  "block2 0.6.2",
  "claxon",
- "crossterm",
  "crustytts-core",
  "crustytts-sentence",
  "crustytts-spellcheck",
@@ -2372,8 +2385,6 @@ dependencies = [
  "earshot",
  "flacenc",
  "hound",
- "iced",
- "insta",
  "jiff",
  "libc",
  "objc2 0.6.5",
@@ -2383,7 +2394,6 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "pipewire",
  "proptest",
- "ratatui",
  "rtrb",
  "rubato",
  "rusqlite",
@@ -2395,6 +2405,15 @@ dependencies = [
  "toml_edit",
  "ureq",
  "whisper-rs",
+]
+
+[[package]]
+name = "meetrs-gui"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "iced",
+ "meetrs-core",
 ]
 
 [[package]]

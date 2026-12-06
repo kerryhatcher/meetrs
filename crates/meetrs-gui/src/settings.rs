@@ -4,12 +4,12 @@
 //! save. `config::save` then applies the same validation a load does, so the
 //! GUI can never write a file the terminal recorder would refuse.
 
-use crate::capture::DeviceList;
-use crate::config::{Audio, Config, R2Upload, Upload};
 use iced::widget::{
     button, column, container, pick_list, row, rule, scrollable, space, text, text_input, toggler,
 };
 use iced::{Alignment, Element, Length};
+use meetrs_core::capture::DeviceList;
+use meetrs_core::config::{Audio, Config, R2Upload, Upload};
 use std::fmt;
 
 /// Every editable setting, as the form shows it.
@@ -52,11 +52,11 @@ impl Form {
             system_audio: cfg.audio.system_audio,
             max_chunk_secs: format_secs(
                 cfg.max_chunk_secs
-                    .unwrap_or(crate::types::DEFAULT_MAX_CHUNK.as_secs_f64()),
+                    .unwrap_or(meetrs_core::types::DEFAULT_MAX_CHUNK.as_secs_f64()),
             ),
             max_chunk_bytes: cfg
                 .max_chunk_bytes
-                .unwrap_or(crate::types::DEFAULT_MAX_CHUNK_BYTES)
+                .unwrap_or(meetrs_core::types::DEFAULT_MAX_CHUNK_BYTES)
                 .to_string(),
             silence_rms: cfg.silence_rms.map_or_default(|v| v.to_string()),
             r2_enabled: r2.enabled,
@@ -359,7 +359,7 @@ fn upload_section<M: Clone + 'static>(form: &Form, on_edit: fn(Edit) -> M) -> El
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capture::InputDevice;
+    use meetrs_core::capture::InputDevice;
 
     fn devices() -> DeviceList {
         DeviceList {

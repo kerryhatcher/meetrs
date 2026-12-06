@@ -22,6 +22,11 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
+/// Routes whisper.cpp and ggml logs through the `log` crate instead of stderr.
+pub fn install_logging_hooks() {
+    whisper_rs::install_logging_hooks();
+}
+
 const WHISPER_SAMPLE_RATE: u32 = 16_000;
 
 /// Just the bits of `chunk.rs`'s `meta.json` this module cares about. Extra
@@ -123,7 +128,7 @@ fn session_relative_secs(offset: Duration, chunk_local_secs: f64) -> f64 {
 /// Turn numbers are chunk-local and per-leg — `system/T1` in chunk 3 is not the
 /// same person as `system/T1` in chunk 4. Collapsing turns into stable speakers
 /// needs embeddings and is deliberately out of scope here.
-pub(crate) fn speaker_label(leg: &str, turn: Option<u32>) -> String {
+pub fn speaker_label(leg: &str, turn: Option<u32>) -> String {
     match turn {
         Some(n) => format!("{leg}/T{n}"),
         None => leg.to_string(),

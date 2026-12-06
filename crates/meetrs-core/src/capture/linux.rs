@@ -422,10 +422,6 @@ fn discover(
 
 /// Every capture source PipeWire knows, plus the current default. Runs a short
 /// main loop on the calling thread, separate from any running capture.
-#[cfg_attr(
-    not(feature = "gui"),
-    expect(dead_code, reason = "only meetrs-gui lists devices")
-)]
 pub fn list_input_devices() -> Result<DeviceList> {
     pw::init();
     let mainloop = pw::main_loop::MainLoopRc::new(None)

@@ -57,10 +57,6 @@ pub struct InputDevice {
 
 /// The inputs available now, and which of them is the system default.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-#[cfg_attr(
-    not(feature = "gui"),
-    expect(dead_code, reason = "only meetrs-gui lists devices")
-)]
 pub struct DeviceList {
     pub devices: Vec<InputDevice>,
     /// The id of the default input, when the backend could tell.
@@ -74,16 +70,8 @@ pub struct DeviceList {
 )]
 mod macos;
 #[cfg(target_os = "macos")]
-#[expect(
-    unused_imports,
-    reason = "named only via io_stats()'s return type; kept as public API"
-)]
 pub use macos::IoStats;
 #[cfg(target_os = "macos")]
-#[cfg_attr(
-    not(feature = "gui"),
-    expect(unused_imports, reason = "only meetrs-gui lists devices")
-)]
 pub use macos::list_input_devices;
 #[cfg(target_os = "macos")]
 pub use macos::{dropped_samples, io_stats, start, stop};
@@ -98,16 +86,8 @@ pub fn take_stream_fault() -> Option<String> {
 #[cfg(not(target_os = "macos"))]
 mod linux;
 #[cfg(not(target_os = "macos"))]
-#[expect(
-    unused_imports,
-    reason = "named only via io_stats()'s return type; kept as public API"
-)]
 pub use linux::IoStats;
 #[cfg(not(target_os = "macos"))]
-#[cfg_attr(
-    not(feature = "gui"),
-    expect(unused_imports, reason = "only meetrs-gui lists devices")
-)]
 pub use linux::list_input_devices;
 #[cfg(not(target_os = "macos"))]
 pub use linux::{dropped_samples, io_stats, start, stop, take_stream_fault};

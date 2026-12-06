@@ -27,13 +27,13 @@ build:
     stamp="{{bin}}.features"
     want="{{gpu_features}}"
     have=$(cat "$stamp" 2>/dev/null || true)
-    if [ -x "{{bin}}" ] && [ "$have" = "$want" ] && [ -z "$(find src Cargo.toml Cargo.lock -newer "{{bin}}" -print -quit)" ]; then
+    if [ -x "{{bin}}" ] && [ "$have" = "$want" ] && [ -z "$(find crates Cargo.toml Cargo.lock -newer "{{bin}}" -print -quit)" ]; then
         echo "up to date: {{bin}} (features: ${want:-cpu})"
         exit 0
     fi
     args=()
     if [ -n "$want" ]; then args=(--features "$want"); fi
-    cargo build --release "${args[@]}"
+    cargo build --release -p meetrs "${args[@]}"
     printf '%s' "$want" > "$stamp"
 
 # rebuild the .app only when missing or the binary is newer than what's bundled
@@ -92,7 +92,7 @@ run: build
 
 # build and launch the desktop app, meetrs-gui (same config and recordings as the TUI)
 gui:
-    cargo run --release --locked --features "gui{{ if gpu_features != "" { "," + gpu_features } else { "" } }}" --bin meetrs-gui
+    cargo run --release --locked -p meetrs-gui {{ if gpu_features != "" { "--features " + gpu_features } else { "" } }}
 
 # build, bundle if needed, and run headless calibration (sets MEETRS_SILENCE_RMS)
 [macos]
@@ -249,9 +249,8 @@ signing-cert:
     ./scripts/signing-cert.sh
 
 # Features to check. `--all-features` would add `cuda`, which needs the CUDA
-# SDK, so the quality gate uses vulkan on Linux and the default (Metal) on macOS,
-# plus `gui` (meetrs-gui) on both.
-check_features := if os() == "linux" { "--features vulkan,gui" } else { "--features gui" }
+# SDK, so the quality gate uses vulkan on Linux and the default (Metal) on macOS.
+check_features := if os() == "linux" { "--features vulkan" } else { "" }
 # MSRV from Cargo.toml, so the recipe and the manifest cannot drift.
 msrv_version := `sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml`
 
@@ -265,17 +264,17 @@ fmt-fix:
 
 # lint all targets; warnings fail
 lint:
-    cargo clippy --all-targets --locked {{check_features}} -- -D warnings
+    cargo clippy --workspace --all-targets --locked {{check_features}} -- -D warnings
 
 # build API docs; warnings fail
 doc:
-    RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked {{check_features}}
+    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked {{check_features}}
 
 # run the tests with default features and with the GPU features, plus doctests
 test:
-    cargo nextest run --locked
-    cargo nextest run --locked {{check_features}}
-    cargo test --doc --locked
+    cargo nextest run --workspace --locked
+    {{ if check_features != "" { "cargo nextest run --workspace --locked " + check_features } else { "true" } }}
+    cargo test --workspace --doc --locked
 
 # check Cargo.lock against RustSec advisories
 audit:
@@ -284,7 +283,7 @@ audit:
 # run the tests on the MSRV toolchain from Cargo.toml
 msrv:
     rustup toolchain install {{msrv_version}} --profile minimal --no-self-update
-    RUSTUP_TOOLCHAIN={{msrv_version}} cargo test --locked
+    RUSTUP_TOOLCHAIN={{msrv_version}} cargo test --workspace --locked
 
 # check licenses, bans, advisories and sources
 deny:

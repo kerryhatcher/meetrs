@@ -1,0 +1,29 @@
+[package]
+name = "meetrs-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Desktop GUI for the meetrs meeting recorder"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "meetrs-gui"
+path = "src/main.rs"
+
+[dependencies]
+meetrs-core.workspace = true
+anyhow.workspace = true
+iced.workspace = true
+
+[features]
+default = []
+vulkan = ["meetrs-core/vulkan"]
+cuda = ["meetrs-core/cuda"]

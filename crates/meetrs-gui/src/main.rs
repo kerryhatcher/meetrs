@@ -21,13 +21,13 @@
 
 mod settings;
 
-use crate::capture::{self, DeviceList};
-use crate::lock::InstanceLock;
-use crate::session::{self, Note, Recording};
-use crate::types::Status;
-use crate::{config, ui};
 use iced::widget::{button, column, container, progress_bar, row, rule, scrollable, space, text};
 use iced::{Alignment, Element, Length, Subscription, Task, window};
+use meetrs_core::capture::{self, DeviceList};
+use meetrs_core::config;
+use meetrs_core::lock::{self, InstanceLock};
+use meetrs_core::session::{self, Note, Recording};
+use meetrs_core::types::{FLOOR_DB, Status, to_dbfs};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -43,15 +43,19 @@ const PEAK_HOLD: Duration = Duration::from_millis(1500);
 const TRANSCRIPT_HISTORY: usize = 500;
 const LOG_HISTORY: usize = 200;
 
+fn main() -> anyhow::Result<()> {
+    run()
+}
+
 /// Runs the GUI until its window closes.
 ///
 /// # Errors
 ///
 /// Returns an error when the window or renderer cannot be created.
-pub fn run() -> anyhow::Result<()> {
+fn run() -> anyhow::Result<()> {
     // whisper.cpp logs to stderr by default; route it into the `log` crate,
     // which has no backend here, as the terminal recorder does.
-    whisper_rs::install_logging_hooks();
+    meetrs_core::transcribe::install_logging_hooks();
 
     iced::application(App::boot, App::update, App::view)
         .title(App::title)
@@ -333,7 +337,7 @@ impl App {
             .spawn(move || {
                 let result = (|| -> anyhow::Result<Started> {
                     // Held for the recording only; see the module docs.
-                    let lock = crate::lock::acquire()?;
+                    let lock = lock::acquire()?;
                     let mut note = |n: Note| {
                         let _ = tx.send(Event::Note(n));
                     };
@@ -797,9 +801,9 @@ fn panel<'a>(title: &'a str, body: Element<'a, Message>, width: Length) -> Eleme
 }
 
 fn meter_row(label: &str, meter: Meter, enabled: bool) -> Element<'_, Message> {
-    let db = ui::to_dbfs(meter.rms);
-    let peak_db = ui::to_dbfs(meter.peak);
-    let fraction = |db: f32| ((db - ui::FLOOR_DB) / -ui::FLOOR_DB).clamp(0.0, 1.0);
+    let db = to_dbfs(meter.rms);
+    let peak_db = to_dbfs(meter.peak);
+    let fraction = |db: f32| ((db - FLOOR_DB) / -FLOOR_DB).clamp(0.0, 1.0);
     let readout = if enabled {
         format!("{db:>5.0} dB  peak {peak_db:>4.0}")
     } else {

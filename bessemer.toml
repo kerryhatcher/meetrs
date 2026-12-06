@@ -2,3 +2,7 @@
 # this file sets the target.
 target-level = 3
 fail-on = "error"
+# The shipped product is the `meetrs` CLI/TUI; `meetrs-gui` is an unshipped
+# workspace member. Revisit (and add macOS signing/notarization + .app bundle)
+# when `meetrs-gui` becomes a release artifact.
+project-type = "cli-tui"

@@ -245,10 +245,6 @@ pub fn get() -> &'static Config {
 ///
 /// Fails when the file cannot be read or parsed as TOML, when a value is out of
 /// range, or when the write fails.
-#[cfg_attr(
-    not(feature = "gui"),
-    expect(dead_code, reason = "only meetrs-gui writes the config")
-)]
 pub fn save(cfg: &Config) -> Result<()> {
     let path = path()?;
     let saved = save_at(&path, cfg)?;

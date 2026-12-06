@@ -133,7 +133,8 @@ or deletion; admins can bypass for a solo maintainer), a `v*` tag ruleset
 protection. CI passes on Linux and macOS, so the macOS-only code is now
 linted and tested.
 
-Still to do by the maintainer (see `docs/releasing.md`): the first manual
-`cargo publish`, crates.io Trusted Publishing, the release GitHub App (its
+The first manual `cargo publish` is done (0.3.0, 2026-12-05).
+
+Still to do by the maintainer (see `docs/releasing.md`): crates.io Trusted Publishing, the release GitHub App (its
 `RELEASE_APP_CLIENT_ID` variable and `RELEASE_APP_PRIVATE_KEY` secret, and a
 bypass entry in the `v*` tag ruleset), and turning on code scanning.

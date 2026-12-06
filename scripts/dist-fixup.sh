@@ -4,6 +4,7 @@
 #   - top-level permissions read-only; jobs that write already ask for it
 #   - no `secrets: inherit` (the SBOM job needs no secrets)
 #   - the tag name reaches the plan step through env, not template expansion
+#   - dist is installed by a pinned action that checks its checksum
 #   - custom jobs use `./` rather than `$/` (same meaning; bessemer's pin check
 #     does not recognize `$/` as a local workflow)
 set -euo pipefail
@@ -31,6 +32,13 @@ sub(
     "      - id: plan\n        run: |\n          dist ${{ (!github.event.pull_request && format('host --steps=create --tag={0}', github.ref_name)) || 'plan' }} --output-format=json > plan-dist-manifest.json\n",
     "      - id: plan\n        env:\n          IS_PR: ${{ github.event.pull_request && 'true' || 'false' }}\n          TAG: ${{ github.ref_name }}\n        run: |\n          if [ \"$IS_PR\" = true ]; then args=(plan); else args=(host --steps=create \"--tag=$TAG\"); fi\n          dist \"${args[@]}\" --output-format=json > plan-dist-manifest.json\n",
 )
+# Install dist with a checksum-verified, pinned action, not `curl | sh`.
+inst = "      - name: Install dist\n        uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14\n        with:\n          tool: cargo-dist@0.34.0\n"
+sub(
+    "      - name: Install dist\n        # we specify bash to get pipefail; it guards against the `curl` command\n        # failing. otherwise `sh` won't catch that `curl` returned non-0\n        shell: bash\n        run: \"curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-installer.sh | sh\"\n",
+    inst,
+)
+sub("      - name: Install dist\n        run: ${{ matrix.install_dist.run }}\n", inst)
 open(p, "w").write(s)
 PY
 if grep -nE 'uses: [^ ]+@v[0-9]+$' "$f"; then

@@ -174,6 +174,10 @@ impl Drop for Guard {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one linear Core Audio setup sequence; each step depends on the previous"
+)]
 pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> {
     let state_cell = STATE.get_or_init(|| Mutex::new(None));
     let mut state_guard = state_cell
@@ -218,12 +222,12 @@ pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> 
     }
     // SAFETY: getters on a fully initialized CATapDescription; UUID() always
     // returns a valid NSUUID.
-    let tap_uid = unsafe { tap_desc.UUID().UUIDString() }.to_string();
+    let uid_string = unsafe { tap_desc.UUID().UUIDString() }.to_string();
 
     let mut tap_id: AudioObjectID = 0;
     // SAFETY: `tap_desc` is a valid description and `tap_id` a valid out
     // pointer to an AudioObjectID for the duration of the call.
-    let status = unsafe { AudioHardwareCreateProcessTap(Some(&tap_desc), &mut tap_id) };
+    let status = unsafe { AudioHardwareCreateProcessTap(Some(&tap_desc), &raw mut tap_id) };
     check(status, "AudioHardwareCreateProcessTap")?;
     let mut guard = Guard {
         tap_id: Some(tap_id),
@@ -261,7 +265,7 @@ pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> 
             cfkey(kAudioSubTapDriftCompensationKey).as_ref(),
         ],
         &[
-            CFString::from_str(&tap_uid).as_ref(),
+            CFString::from_str(&uid_string).as_ref(),
             CFBoolean::new(true).as_ref(),
         ],
     );
@@ -357,8 +361,7 @@ pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> 
     if stream_channels.last() != Some(&tap_channels) {
         return Err(anyhow!(
             "aggregate stream order assumption violated: expected the last input \
-             stream to be the {tap_channels}-channel tap, got channel layout {:?}",
-            stream_channels
+             stream to be the {tap_channels}-channel tap, got channel layout {stream_channels:?}"
         ));
     }
     let mic_channels_total = total_channels - tap_channels;
@@ -600,6 +603,10 @@ fn validate_stream_format(format: &AudioStreamBasicDescription) -> Result<()> {
             format.mBitsPerChannel
         ));
     }
+    #[expect(
+        clippy::float_cmp,
+        reason = "rounded rate compared with an integer-valued constant"
+    )]
     if format.mSampleRate.round() != f64::from(SAMPLE_RATE) {
         return Err(anyhow!(
             "input stream negotiated {} Hz, need exactly {} Hz -- refusing to silently resample",

@@ -14,7 +14,10 @@
 )]
 mod macos;
 #[cfg(target_os = "macos")]
-#[allow(unused_imports)] // named only via io_stats()'s return type; kept as public API
+#[expect(
+    unused_imports,
+    reason = "named only via io_stats()'s return type; kept as public API"
+)]
 pub use macos::IoStats;
 #[cfg(target_os = "macos")]
 pub use macos::{dropped_samples, io_stats, start, stop};

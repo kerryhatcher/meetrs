@@ -110,7 +110,7 @@ fn reexec_disclaimed(exe: &Path) -> anyhow::Error {
     for arg in std::env::args_os().skip(1) {
         match CString::new(arg.as_bytes()) {
             Ok(c) => argv_owned.push(c),
-            Err(_) => return anyhow!("argument contains an interior NUL: {arg:?}"),
+            Err(_) => return anyhow!("argument contains an interior NUL: {}", arg.display()),
         }
     }
 
@@ -146,29 +146,29 @@ fn reexec_disclaimed(exe: &Path) -> anyhow::Error {
     // successful spawn never returns here at all.
     unsafe {
         let mut attrs: libc::posix_spawnattr_t = std::ptr::null_mut();
-        let rc = libc::posix_spawnattr_init(&mut attrs);
+        let rc = libc::posix_spawnattr_init(&raw mut attrs);
         if rc != 0 {
             return spawn_err("posix_spawnattr_init", rc);
         }
-        let rc = libc::posix_spawnattr_setflags(&mut attrs, POSIX_SPAWN_SETEXEC);
+        let rc = libc::posix_spawnattr_setflags(&raw mut attrs, POSIX_SPAWN_SETEXEC);
         if rc != 0 {
-            libc::posix_spawnattr_destroy(&mut attrs);
+            libc::posix_spawnattr_destroy(&raw mut attrs);
             return spawn_err("posix_spawnattr_setflags", rc);
         }
-        let rc = responsibility_spawnattrs_setdisclaim(&mut attrs, 1);
+        let rc = responsibility_spawnattrs_setdisclaim(&raw mut attrs, 1);
         if rc != 0 {
-            libc::posix_spawnattr_destroy(&mut attrs);
+            libc::posix_spawnattr_destroy(&raw mut attrs);
             return spawn_err("responsibility_spawnattrs_setdisclaim", rc);
         }
         let rc = libc::posix_spawn(
             std::ptr::null_mut(),
             path.as_ptr(),
             std::ptr::null(),
-            &attrs,
+            &raw const attrs,
             argv.as_ptr(),
             envp.as_ptr(),
         );
-        libc::posix_spawnattr_destroy(&mut attrs);
+        libc::posix_spawnattr_destroy(&raw mut attrs);
         spawn_err("posix_spawn", rc)
     }
 }

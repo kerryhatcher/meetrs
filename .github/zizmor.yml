@@ -10,15 +10,14 @@
 rules:
   template-injection:
     ignore:
-      - release.yml:135
-      - release.yml:144
-      - release.yml:147
-      - release.yml:151
+      - release.yml:145
+      - release.yml:148
+      - release.yml:152
   unpinned-images:
     ignore:
-      - release.yml:115
+      - release.yml:114
   # `./` and `$/` mean the same here. bessemer's ci/actions-pinned check does
   # not recognize `$/` as a local workflow, so scripts/dist-fixup.sh writes `./`.
   self-repository:
     ignore:
-      - release.yml:225
+      - release.yml:226

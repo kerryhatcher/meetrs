@@ -6,9 +6,12 @@
 //! Two capture streams run on one PipeWire main loop, on a thread this module
 //! owns:
 //!
-//!   - mic: the default source, plain capture, requested as 1 channel F32LE.
+//!   - mic: the source named by `Options::input_device`, or the default
+//!     source, plain capture, requested as 1 channel F32LE.
 //!   - system: the default sink's monitor (`stream.capture.sink = true`),
-//!     requested as 2 channels F32LE.
+//!     requested as 2 channels F32LE. Not created at all when
+//!     `Options::system_audio` is off: the mixer then pads the system channels
+//!     with zeros, so the output layout does not change.
 //!
 //! Both are requested at 48 kHz. PipeWire's adapter converts the device format
 //! to the requested one, so this module never resamples or remixes.
@@ -33,8 +36,9 @@
 //!     bound to the sink and source that were default at `start()`.
 //!
 //! CONTRACT (do not change):
-//!   `pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)>`
+//!   `pub fn start(ring_samples: usize, opts: &Options) -> Result<(CaptureInfo, rtrb::Consumer<f32>)>`
 //!   `pub fn stop()`
+//!   `pub fn list_input_devices() -> Result<DeviceList>`
 
 use std::cell::{Cell, RefCell};
 use std::io::Cursor;
@@ -56,6 +60,7 @@ use pw::spa::pod::Pod;
 use pw::stream::{Stream, StreamBox, StreamFlags, StreamState};
 use pw::types::ObjectType;
 
+use super::{DeviceList, InputDevice, Options};
 use crate::types::{CaptureInfo, SAMPLE_RATE};
 
 /// Output channels: mic (1) then system stereo (2).
@@ -258,12 +263,204 @@ struct LegData {
     producer: rtrb::Producer<f32>,
 }
 
-/// Resolved default sink and source node names, filled in by the metadata
-/// listener on the loop thread.
+/// What the registry reports: the default sink and source node names, from the
+/// "default" metadata object, and every capture source node. Filled in by the
+/// registry and metadata listeners on the loop thread.
 #[derive(Default)]
-struct Defaults {
+struct Discovered {
     sink: Option<String>,
     source: Option<String>,
+    sources: Vec<InputDevice>,
+}
+
+/// The input device a PipeWire node is, if it is one: an `Audio/Source` node
+/// (including `Audio/Source/Virtual`, such as an echo-cancelled mic). Sink
+/// monitors are ports of the sink node, not nodes of their own, so they are
+/// never listed. The label prefers the description the desktop shows.
+fn source_device(
+    class: Option<&str>,
+    name: Option<&str>,
+    description: Option<&str>,
+    nick: Option<&str>,
+) -> Option<InputDevice> {
+    let class = class?;
+    if class != "Audio/Source" && !class.starts_with("Audio/Source/") {
+        return None;
+    }
+    let id = name?.to_owned();
+    let label = description
+        .or(nick)
+        .filter(|s| !s.trim().is_empty())
+        .map_or_else(|| id.clone(), str::to_owned);
+    Some(InputDevice { id, name: label })
+}
+
+/// The registry and metadata listeners that keep a `Discovered` current. They
+/// stop reporting when this is dropped.
+struct Watch {
+    found: Rc<RefCell<Discovered>>,
+    _metadata: Rc<RefCell<Option<(Metadata, MetadataListener)>>>,
+    _registry: pw::registry::Listener,
+}
+
+fn watch(registry: &pw::registry::RegistryRc) -> Watch {
+    let found = Rc::new(RefCell::new(Discovered::default()));
+    let metadata: Rc<RefCell<Option<(Metadata, MetadataListener)>>> = Rc::new(RefCell::new(None));
+    let registry_weak = registry.downgrade();
+    let listener = {
+        let found = found.clone();
+        let metadata = metadata.clone();
+        registry
+            .add_listener_local()
+            .global(move |obj| {
+                let Some(props) = obj.props else { return };
+                if obj.type_ == ObjectType::Node {
+                    if let Some(dev) = source_device(
+                        props.get("media.class"),
+                        props.get("node.name"),
+                        props.get("node.description"),
+                        props.get("node.nick"),
+                    ) {
+                        found.borrow_mut().sources.push(dev);
+                    }
+                    return;
+                }
+                if obj.type_ != ObjectType::Metadata {
+                    return;
+                }
+                if props.get("metadata.name") != Some("default") {
+                    return;
+                }
+                let Some(reg) = registry_weak.upgrade() else {
+                    return;
+                };
+                let Ok(md): Result<Metadata, _> = reg.bind(obj) else {
+                    return;
+                };
+                let found = found.clone();
+                let listener = md
+                    .add_listener_local()
+                    .property(move |_subject, key, _type, value| {
+                        let slot = match key {
+                            Some("default.audio.sink") => Some(true),
+                            Some("default.audio.source") => Some(false),
+                            _ => None,
+                        };
+                        if let Some(is_sink) = slot {
+                            let name = value.and_then(node_name);
+                            let mut d = found.borrow_mut();
+                            if is_sink {
+                                d.sink = name;
+                            } else {
+                                d.source = name;
+                            }
+                        }
+                        0
+                    })
+                    .register();
+                *metadata.borrow_mut() = Some((md, listener));
+            })
+            .register()
+    };
+    Watch {
+        found,
+        _metadata: metadata,
+        _registry: listener,
+    }
+}
+
+/// Wait for a server roundtrip: every event caused by an earlier request,
+/// such as the registry's globals or a bound object's properties, has been
+/// delivered once this returns.
+fn roundtrip(
+    mainloop: &pw::main_loop::MainLoopRc,
+    core: &pw::core::CoreRc,
+    deadline: Instant,
+) -> Result<()> {
+    let done = Rc::new(Cell::new(false));
+    let pending = core
+        .sync(0)
+        .map_err(|e| anyhow!("syncing with PipeWire: {e}"))?;
+    let _listener = core
+        .add_listener_local()
+        .done({
+            let done = done.clone();
+            move |id, seq| {
+                if id == pw::core::PW_ID_CORE && seq == pending {
+                    done.set(true);
+                }
+            }
+        })
+        .register();
+    while !done.get() {
+        if Instant::now() >= deadline {
+            bail!(
+                "PipeWire did not answer within {}s",
+                STARTUP_TIMEOUT.as_secs()
+            );
+        }
+        mainloop
+            .loop_()
+            .iterate(pw::loop_::Timeout::Finite(Duration::from_millis(20)));
+    }
+    Ok(())
+}
+
+/// Connect to PipeWire and read the registry: two roundtrips, one for the
+/// globals and one for the properties of the metadata object bound on the way.
+fn discover(
+    mainloop: &pw::main_loop::MainLoopRc,
+    core: &pw::core::CoreRc,
+    registry: &pw::registry::RegistryRc,
+) -> Result<Watch> {
+    let watch = watch(registry);
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    roundtrip(mainloop, core, deadline)?;
+    roundtrip(mainloop, core, deadline)?;
+    Ok(watch)
+}
+
+/// Every capture source PipeWire knows, plus the current default. Runs a short
+/// main loop on the calling thread, separate from any running capture.
+#[cfg_attr(
+    not(feature = "gui"),
+    expect(dead_code, reason = "only meetrs-gui lists devices")
+)]
+pub fn list_input_devices() -> Result<DeviceList> {
+    pw::init();
+    let mainloop = pw::main_loop::MainLoopRc::new(None)
+        .map_err(|e| anyhow!("creating the PipeWire main loop: {e}"))?;
+    let context = pw::context::ContextRc::new(&mainloop, None)
+        .map_err(|e| anyhow!("creating the PipeWire context: {e}"))?;
+    let core = context
+        .connect_rc(None)
+        .map_err(|e| anyhow!("PipeWire is not reachable ({e}); is the PipeWire daemon running?"))?;
+    let registry = core
+        .get_registry_rc()
+        .map_err(|e| anyhow!("getting the PipeWire registry: {e}"))?;
+    let watch = discover(&mainloop, &core, &registry)?;
+    let found = watch.found.borrow();
+    let mut devices = found.sources.clone();
+    devices.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+    devices.dedup_by(|a, b| a.id == b.id);
+    Ok(DeviceList {
+        devices,
+        default: found.source.clone(),
+    })
+}
+
+/// Whether `id` names one of the sources found. Kept apart so the error path is
+/// testable without a PipeWire daemon.
+fn check_input_device(id: &str, sources: &[InputDevice]) -> Result<()> {
+    if sources.iter().any(|d| d.id == id) {
+        return Ok(());
+    }
+    let names: Vec<&str> = sources.iter().map(|d| d.id.as_str()).collect();
+    bail!(
+        "the input device {id:?} was not found. Pick another microphone in meetrs-gui's \
+         settings, or remove input_device from ~/.meetrs/config.toml to use the default. \
+         Sources PipeWire has now: {names:?}"
+    )
 }
 
 /// Startup handshake. `start()` waits on the channel this holds until both
@@ -271,6 +468,9 @@ struct Defaults {
 struct Startup {
     ready: RefCell<Option<mpsc::Sender<Result<(), String>>>>,
     streaming: Cell<u8>,
+    /// The streams that must reach streaming before `start()` returns: the mic
+    /// always, the system leg only when it was asked for.
+    required: u8,
 }
 
 const MIC_STREAMING: u8 = 1;
@@ -303,7 +503,7 @@ impl Startup {
             }
             StreamState::Streaming => {
                 self.streaming.set(self.streaming.get() | bit);
-                if self.streaming.get() == MIC_STREAMING | SYS_STREAMING
+                if self.streaming.get() & self.required == self.required
                     && let Some(tx) = self.ready.borrow_mut().take()
                 {
                     let _ = tx.send(Ok(()));
@@ -406,6 +606,7 @@ fn run_loop(
     ready: mpsc::Sender<Result<(), String>>,
     quit: pw::channel::Receiver<()>,
     out: rtrb::Producer<f32>,
+    opts: &Options,
 ) -> Result<()> {
     pw::init();
     let mainloop = pw::main_loop::MainLoopRc::new(None)
@@ -419,67 +620,28 @@ fn run_loop(
         .get_registry_rc()
         .map_err(|e| anyhow!("getting the PipeWire registry: {e}"))?;
 
-    // --- phase 1: resolve the default sink and source -------------------------
-    // Both names come from the "default" metadata object. Its listener keeps them
-    // current, but the streams bind to whatever was default at start().
-    let defaults = Rc::new(RefCell::new(Defaults::default()));
-    let metadata: Rc<RefCell<Option<(Metadata, MetadataListener)>>> = Rc::new(RefCell::new(None));
-    let registry_weak = registry.downgrade();
-    let _registry_listener = {
-        let defaults = defaults.clone();
-        let metadata = metadata.clone();
-        registry
-            .add_listener_local()
-            .global(move |obj| {
-                if obj.type_ != ObjectType::Metadata {
-                    return;
-                }
-                let Some(props) = obj.props else { return };
-                if props.get("metadata.name") != Some("default") {
-                    return;
-                }
-                let Some(reg) = registry_weak.upgrade() else {
-                    return;
-                };
-                let Ok(md): Result<Metadata, _> = reg.bind(obj) else {
-                    return;
-                };
-                let defaults = defaults.clone();
-                let listener = md
-                    .add_listener_local()
-                    .property(move |_subject, key, _type, value| {
-                        let slot = match key {
-                            Some("default.audio.sink") => Some(true),
-                            Some("default.audio.source") => Some(false),
-                            _ => None,
-                        };
-                        if let Some(is_sink) = slot {
-                            let name = value.and_then(node_name);
-                            let mut d = defaults.borrow_mut();
-                            if is_sink {
-                                d.sink = name;
-                            } else {
-                                d.source = name;
-                            }
-                        }
-                        0
-                    })
-                    .register();
-                *metadata.borrow_mut() = Some((md, listener));
-            })
-            .register()
-    };
+    // --- phase 1: resolve the sink and source -------------------------------
+    // The defaults come from the "default" metadata object. Its listener keeps
+    // them current, but the streams bind to whatever was default at start(). A
+    // chosen input device replaces the default source and must exist: PipeWire
+    // would otherwise fall back to the default without saying so.
+    let watch = discover(&mainloop, &core, &registry)?;
+    let need_sink = opts.system_audio;
+    let chosen = opts.input_device();
+    if let Some(id) = chosen {
+        check_input_device(id, &watch.found.borrow().sources)?;
+    }
 
     let deadline = Instant::now() + STARTUP_TIMEOUT;
     loop {
         {
-            let d = defaults.borrow();
-            if d.sink.is_some() && d.source.is_some() {
+            let d = watch.found.borrow();
+            if (!need_sink || d.sink.is_some()) && (chosen.is_some() || d.source.is_some()) {
                 break;
             }
         }
         if Instant::now() >= deadline {
-            let d = defaults.borrow();
+            let d = watch.found.borrow();
             bail!(
                 "no default audio sink and source found within {}s (sink: {:?}, source: {:?}). \
                  Is a session manager such as WirePlumber running?",
@@ -493,10 +655,10 @@ fn run_loop(
             .iterate(pw::loop_::Timeout::Finite(Duration::from_millis(20)));
     }
     let (sink_name, source_name) = {
-        let d = defaults.borrow();
+        let d = watch.found.borrow();
         (
             d.sink.clone().unwrap_or_default(),
-            d.source.clone().unwrap_or_default(),
+            chosen.map_or_else(|| d.source.clone().unwrap_or_default(), str::to_owned),
         )
     };
 
@@ -519,12 +681,25 @@ fn run_loop(
     };
     let mic = StreamBox::new(&core, "meetrs-mic", mic_props)
         .map_err(|e| anyhow!("creating the microphone stream: {e}"))?;
-    let sys = StreamBox::new(&core, "meetrs-system", sys_props)
-        .map_err(|e| anyhow!("creating the system-audio stream: {e}"))?;
+    // With system audio off there is no monitor stream at all: nothing is
+    // captured from the sink, and the mixer pads the system channels with zeros.
+    let sys = if opts.system_audio {
+        Some(
+            StreamBox::new(&core, "meetrs-system", sys_props)
+                .map_err(|e| anyhow!("creating the system-audio stream: {e}"))?,
+        )
+    } else {
+        None
+    };
 
     let startup = Rc::new(Startup {
         ready: RefCell::new(Some(ready)),
         streaming: Cell::new(0),
+        required: if opts.system_audio {
+            MIC_STREAMING | SYS_STREAMING
+        } else {
+            MIC_STREAMING
+        },
     });
 
     // Listeners are declared after the streams, so they drop first.
@@ -544,21 +719,25 @@ fn run_loop(
         .register()
         .map_err(|e| anyhow!("registering the microphone stream listener: {e}"))?;
 
-    let s2 = startup.clone();
     let _sys_listener = sys
-        .add_local_listener_with_user_data(LegData {
-            name: "system",
-            channels: SYS_CHANNELS,
-            producer: sys_prod,
+        .as_ref()
+        .map(|sys| {
+            let s2 = startup.clone();
+            sys.add_local_listener_with_user_data(LegData {
+                name: "system",
+                channels: SYS_CHANNELS,
+                producer: sys_prod,
+            })
+            .state_changed(move |_, _, _, new| s2.on_state("system", SYS_STREAMING, &new))
+            .param_changed({
+                let s = startup.clone();
+                move |_, leg, id, param| check_format(&s, leg, id, param)
+            })
+            .process(on_process)
+            .register()
+            .map_err(|e| anyhow!("registering the system-audio stream listener: {e}"))
         })
-        .state_changed(move |_, _, _, new| s2.on_state("system", SYS_STREAMING, &new))
-        .param_changed({
-            let s = startup.clone();
-            move |_, leg, id, param| check_format(&s, leg, id, param)
-        })
-        .process(on_process)
-        .register()
-        .map_err(|e| anyhow!("registering the system-audio stream listener: {e}"))?;
+        .transpose()?;
 
     let mic_bytes = format_param(u32::try_from(MIC_CHANNELS)?)?;
     let sys_bytes = format_param(u32::try_from(SYS_CHANNELS)?)?;
@@ -567,12 +746,15 @@ fn run_loop(
     let flags = StreamFlags::AUTOCONNECT | StreamFlags::MAP_BUFFERS | StreamFlags::RT_PROCESS;
     mic.connect(spa::utils::Direction::Input, None, flags, &mut [mic_pod])
         .map_err(|e| anyhow!("connecting the microphone stream to {source_name:?}: {e}"))?;
-    sys.connect(spa::utils::Direction::Input, None, flags, &mut [sys_pod])
-        .map_err(|e| anyhow!("connecting the system-audio stream to {sink_name:?}: {e}"))?;
+    if let Some(sys) = &sys {
+        sys.connect(spa::utils::Direction::Input, None, flags, &mut [sys_pod])
+            .map_err(|e| anyhow!("connecting the system-audio stream to {sink_name:?}: {e}"))?;
+    }
 
     // --- phase 3: pair the legs on a timer, quit on request --------------------
     let mixer = RefCell::new(Mixer::new(mic_cons, sys_cons, out, LEG_TOLERANCE_FRAMES));
     let ticks = Cell::new(0u32);
+    let watch_sink = opts.system_audio;
     let timer = mainloop.loop_().add_timer(move |_| {
         let overrun = mixer.borrow_mut().tick();
         if overrun > 0 {
@@ -580,7 +762,7 @@ fn run_loop(
         }
         let n = ticks.get().saturating_add(1);
         ticks.set(n);
-        if sink_never_delivered(n, SYS_CALLBACKS.load(Ordering::Relaxed)) {
+        if watch_sink && sink_never_delivered(n, SYS_CALLBACKS.load(Ordering::Relaxed)) {
             record_fault(
                 "system",
                 "PipeWire delivered no audio to it in the first 5 seconds; \
@@ -658,7 +840,7 @@ fn teardown(running: Running) {
     let _ = running.handle.join();
 }
 
-pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> {
+pub fn start(ring_samples: usize, opts: &Options) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> {
     let state_cell = STATE.get_or_init(|| Mutex::new(None));
     let mut state_guard = state_cell
         .lock()
@@ -674,11 +856,12 @@ pub fn start(ring_samples: usize) -> Result<(CaptureInfo, rtrb::Consumer<f32>)> 
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
     let (quit_tx, quit_rx) = pw::channel::channel::<()>();
     let fail_tx = ready_tx.clone();
+    let opts = opts.clone();
     let handle = std::thread::Builder::new()
         .name("meetrs-pipewire".into())
         .spawn(move || {
             // If the loop fails before it reports readiness, report that instead.
-            if let Err(e) = run_loop(ready_tx, quit_rx, out_prod) {
+            if let Err(e) = run_loop(ready_tx, quit_rx, out_prod, &opts) {
                 let _ = fail_tx.send(Err(format!("{e:#}")));
             }
         })
@@ -915,6 +1098,73 @@ mod tests {
         assert_eq!(node_name(r#"{"other":1}"#), None);
     }
 
+    #[test]
+    fn audio_source_nodes_are_inputs_and_other_nodes_are_not() {
+        let mic = source_device(
+            Some("Audio/Source"),
+            Some("alsa_input.usb-mic"),
+            Some("USB Mic"),
+            None,
+        )
+        .expect("a source is an input");
+        assert_eq!(mic.id, "alsa_input.usb-mic");
+        assert_eq!(mic.name, "USB Mic");
+        assert!(
+            source_device(
+                Some("Audio/Source/Virtual"),
+                Some("echo"),
+                None,
+                Some("Echo")
+            )
+            .is_some()
+        );
+        assert!(source_device(Some("Audio/Sink"), Some("out"), None, None).is_none());
+        assert!(source_device(Some("Audio/SourceX"), Some("x"), None, None).is_none());
+        assert!(source_device(Some("Video/Source"), Some("cam"), None, None).is_none());
+        assert!(source_device(None, Some("x"), None, None).is_none());
+        assert!(source_device(Some("Audio/Source"), None, None, None).is_none());
+        // No description or nick: the node name is the label.
+        let bare = source_device(Some("Audio/Source"), Some("n"), Some(" "), None).unwrap();
+        assert_eq!(bare.name, "n");
+    }
+
+    #[test]
+    fn a_missing_input_device_is_an_error_naming_it() {
+        let sources = vec![InputDevice {
+            id: "alsa_input.a".into(),
+            name: "A".into(),
+        }];
+        assert!(check_input_device("alsa_input.a", &sources).is_ok());
+        let err = check_input_device("alsa_input.gone", &sources).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("alsa_input.gone"), "{msg}");
+        assert!(msg.contains("alsa_input.a"), "{msg}");
+    }
+
+    /// With system audio off only the mic has to stream for startup to finish.
+    #[test]
+    fn startup_waits_only_for_the_streams_it_needs() {
+        let (tx, rx) = mpsc::channel::<Result<(), String>>();
+        let startup = Startup {
+            ready: RefCell::new(Some(tx)),
+            streaming: Cell::new(0),
+            required: MIC_STREAMING,
+        };
+        startup.on_state("microphone", MIC_STREAMING, &StreamState::Streaming);
+        assert_eq!(rx.try_recv(), Ok(Ok(())));
+
+        let (tx, rx) = mpsc::channel::<Result<(), String>>();
+        let both = Startup {
+            ready: RefCell::new(Some(tx)),
+            streaming: Cell::new(0),
+            required: MIC_STREAMING | SYS_STREAMING,
+        };
+        both.on_state("microphone", MIC_STREAMING, &StreamState::Streaming);
+        assert!(rx.try_recv().is_err(), "must also wait for the system leg");
+        both.on_state("system", SYS_STREAMING, &StreamState::Streaming);
+        assert_eq!(rx.try_recv(), Ok(Ok(())));
+    }
+
     /// A format pod that cannot be parsed must fail startup, not let the leg run
     /// unchecked. An all-zero pod is a None pod, not a format object.
     #[test]
@@ -923,6 +1173,7 @@ mod tests {
         let startup = Startup {
             ready: RefCell::new(Some(tx)),
             streaming: Cell::new(0),
+            required: MIC_STREAMING | SYS_STREAMING,
         };
         let (producer, _consumer) = rtrb::RingBuffer::<f32>::new(4);
         let mut leg = LegData {

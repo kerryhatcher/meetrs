@@ -174,12 +174,13 @@ pub fn run() -> Result<()> {
         );
     }
 
-    let (info, mut consumer) = capture::start(RING_SAMPLES).context(CAPTURE_START_HINT)?;
+    let opts = capture::Options::from_config(&config::get().audio);
+    let (info, mut consumer) = capture::start(RING_SAMPLES, &opts).context(CAPTURE_START_HINT)?;
 
     // Before the TUI takes the screen, while errors are still readable: confirm
     // this session will actually capture something. Non-destructive, so the
     // recording still starts at t=0.
-    if let Err(e) = preflight(&mut consumer, info) {
+    if let Err(e) = preflight(&mut consumer, info, opts.system_audio) {
         // Tear the aggregate device back down and take the session directory with
         // it: nothing was recorded, and a refused launch should not leave an empty
         // directory behind every time. `remove_dir` only removes it when empty, so
@@ -583,7 +584,11 @@ fn summarize<'a>(samples: impl Iterator<Item = &'a f32>, info: types::CaptureInf
 /// Watch the start of the stream *without consuming it*, so the recording still
 /// contains everything from t=0. Returns as soon as both legs have shown signal,
 /// or when the window closes.
-fn observe_opening(consumer: &mut rtrb::Consumer<f32>, info: types::CaptureInfo) -> Opening {
+fn observe_opening(
+    consumer: &mut rtrb::Consumer<f32>,
+    info: types::CaptureInfo,
+    system_audio: bool,
+) -> Opening {
     let channels = info.channels as usize;
     let deadline = std::time::Instant::now() + PREFLIGHT_WINDOW;
     let mut opening = Opening {
@@ -600,7 +605,9 @@ fn observe_opening(consumer: &mut rtrb::Consumer<f32>, info: types::CaptureInfo)
             if let Ok(chunk) = consumer.read_chunk(frames * channels) {
                 let (a, b) = chunk.as_slices();
                 opening = summarize(a.iter().chain(b.iter()), info);
-                if opening.mic_signal && opening.system_signal {
+                // With system audio off its leg is zeros by design, so the mic
+                // alone settles it.
+                if opening.mic_signal && (opening.system_signal || !system_audio) {
                     break;
                 }
             }
@@ -617,7 +624,11 @@ fn observe_opening(consumer: &mut rtrb::Consumer<f32>, info: types::CaptureInfo)
 /// arrive whether or not anything is playing, and a quiet system tap shows up as
 /// zero-filled system channels rather than as no callbacks at all. That is what
 /// makes an empty first second provable rather than ambiguous.
-fn preflight(consumer: &mut rtrb::Consumer<f32>, info: types::CaptureInfo) -> Result<()> {
+fn preflight(
+    consumer: &mut rtrb::Consumer<f32>,
+    info: types::CaptureInfo,
+    system_audio: bool,
+) -> Result<()> {
     // The failure this exists to catch: with TCC attributing us to the terminal,
     // the tap is refused and the whole session is silence. Always fatal, and
     // cheap to check — no waiting on audio. See src/tcc.rs.
@@ -633,9 +644,9 @@ fn preflight(consumer: &mut rtrb::Consumer<f32>, info: types::CaptureInfo) -> Re
         );
     }
 
-    let opening = observe_opening(consumer, info);
+    let opening = observe_opening(consumer, info, system_audio);
 
-    if let Some(warning) = judge(opening)? {
+    if let Some(warning) = judge(opening, system_audio)? {
         eprintln!("meetrs: {warning}");
         // The TUI clears the screen the instant it starts, so a warning printed
         // and immediately painted over is a warning nobody reads.
@@ -675,6 +686,20 @@ const BOTH_LEGS_SILENT: &str = "capture is running but every sample on both legs
      default source and its mute state, then run `just check` with audio playing.";
 
 #[cfg(target_os = "macos")]
+const MIC_ONLY_SILENT: &str = "system audio is off and the microphone is bit-exact zero, so this recording \
+     would contain nothing.\n\
+     A real microphone never delivers digital silence: consent was denied, the mic is \
+     muted, or the chosen input device is not a working microphone. Check System \
+     Settings > Privacy & Security > Microphone and the input device in meetrs-gui's \
+     settings.";
+#[cfg(not(target_os = "macos"))]
+const MIC_ONLY_SILENT: &str = "system audio is off and the microphone is bit-exact zero, so this recording \
+     would contain nothing.\n\
+     A live microphone does not produce digital silence, so the likely causes are that \
+     the source is muted or is not your microphone. Check `wpctl status` and the input \
+     device chosen in meetrs-gui's settings or config.toml.";
+
+#[cfg(target_os = "macos")]
 const MIC_SILENT_WARNING: &str = "the microphone leg is bit-exact zero while system audio flows — the mic is \
      muted or its consent was denied. System audio will still be recorded.";
 #[cfg(not(target_os = "macos"))]
@@ -691,12 +716,21 @@ const SYSTEM_SILENT_WARNING: &str = "system audio is bit-exact zero while the mi
 
 /// What the opening of the stream means for the session: an error when it would
 /// provably record nothing, a warning when a leg looks wrong, `None` when healthy.
-fn judge(opening: Opening) -> Result<Option<&'static str>> {
+/// With `system_audio` off the system leg is silent by design, so only the mic
+/// is judged.
+fn judge(opening: Opening, system_audio: bool) -> Result<Option<&'static str>> {
     // Fatal now that the mic drives capture: with tap autostart off, cycles run
     // whether or not anything is playing, so an empty first second is never the
     // benign "meeting hasn't started" case. It is a device that never ran.
     if opening.frames == 0 {
         anyhow::bail!(NO_AUDIO_FIRST_SECOND);
+    }
+
+    if !system_audio {
+        if !opening.mic_signal {
+            anyhow::bail!(MIC_ONLY_SILENT);
+        }
+        return Ok(None);
     }
 
     if !opening.mic_signal && !opening.system_signal {
@@ -745,7 +779,8 @@ const NO_FRAMES_OTHER: &str =
     reason = "calibration report printed in order; splitting would scatter the output format"
 )]
 fn check() -> Result<()> {
-    let (info, mut consumer) = capture::start(RING_SAMPLES)?;
+    let opts = capture::Options::from_config(&config::get().audio);
+    let (info, mut consumer) = capture::start(RING_SAMPLES, &opts)?;
     println!(
         "channels={} rate={} mic={:?} system={:?}",
         info.channels, info.sample_rate, info.mic_channels, info.system_channels
@@ -832,7 +867,11 @@ fn check() -> Result<()> {
         rms(sys_sq, frames),
         sys_peak
     );
-    if sys_peak == 0.0 {
+    if !opts.system_audio {
+        println!(
+            "\nsystem audio is off in config.toml ([audio] system_audio = false), so its leg is zeros."
+        );
+    } else if sys_peak == 0.0 {
         // Three causes, cheapest first. Nothing playing is by far the most common
         // and is not a bug at all: the mic drives the cycles while the tap
         // contributes zero-filled buffers. A denied tap looks the same from here
@@ -978,7 +1017,7 @@ mod tests {
             mic_signal: false,
             system_signal: false,
         };
-        assert!(judge(opening).is_err());
+        assert!(judge(opening, true).is_err());
     }
 
     /// Nothing playing is the normal state before a meeting: the mic flows and
@@ -990,7 +1029,20 @@ mod tests {
             mic_signal: true,
             system_signal: false,
         };
-        assert!(matches!(judge(opening), Ok(Some(_))));
+        assert!(matches!(judge(opening, true), Ok(Some(_))));
+    }
+
+    /// With system audio off its leg is zeros by design: a live mic starts with
+    /// no warning, and a silent mic is a recording of nothing.
+    #[test]
+    fn with_system_audio_off_only_the_mic_is_judged() {
+        let opening = |mic| Opening {
+            frames: 48_000,
+            mic_signal: mic,
+            system_signal: false,
+        };
+        assert!(matches!(judge(opening(true), false), Ok(None)));
+        assert!(judge(opening(false), false).is_err());
     }
 
     /// The preflight reads the ring buffer and deliberately does not commit, so
@@ -1039,17 +1091,21 @@ mod tests {
             system_signal: system,
         };
         let mut messages = vec![
-            judge(Opening {
-                frames: 0,
-                mic_signal: false,
-                system_signal: false,
-            })
+            judge(
+                Opening {
+                    frames: 0,
+                    mic_signal: false,
+                    system_signal: false,
+                },
+                true,
+            )
             .unwrap_err()
             .to_string(),
-            judge(silent(false, false)).unwrap_err().to_string(),
+            judge(silent(false, false), true).unwrap_err().to_string(),
+            judge(silent(false, false), false).unwrap_err().to_string(),
         ];
-        messages.extend(judge(silent(false, true)).unwrap().map(str::to_owned));
-        messages.extend(judge(silent(true, false)).unwrap().map(str::to_owned));
+        messages.extend(judge(silent(false, true), true).unwrap().map(str::to_owned));
+        messages.extend(judge(silent(true, false), true).unwrap().map(str::to_owned));
         messages.extend(
             [
                 super::NO_FRAMES_SHAPE,

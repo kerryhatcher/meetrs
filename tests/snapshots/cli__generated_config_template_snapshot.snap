@@ -35,3 +35,12 @@ max_chunk_bytes = 99000000
 # bucket = "<bucket name>"
 # prefix = ""
 # interval_secs = 300
+
+# Which inputs to record. meetrs-gui sets these from its Settings screen.
+# input_device picks the microphone: the PipeWire node name on Linux, or the
+# Core Audio device UID on macOS. Leave it unset for the system default input.
+# system_audio = false records the microphone only: the system channels are
+# written as silence.
+# [audio]
+# input_device = "<device id>"
+# system_audio = true

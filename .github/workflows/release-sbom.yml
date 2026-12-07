@@ -34,7 +34,7 @@ jobs:
               --format json --spec-version 1.5 \
               --target "$target" --override-filename "meetrs-$target.cdx"
             # --override-filename appends .json
-            mv "meetrs-$target.cdx.json" sbom/
+            mv "crates/meetrs/meetrs-$target.cdx.json" sbom/
           done
           ls -l sbom
       - name: Checksums

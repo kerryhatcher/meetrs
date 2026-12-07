@@ -7,14 +7,14 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.3"
+version = "0.3.4"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/kerryhatcher/meetrs"
 rust-version = "1.98"
 
 [workspace.dependencies]
-meetrs-core = { path = "crates/meetrs-core", version = "0.3.3" }
+meetrs-core = { path = "crates/meetrs-core", version = "0.3.4" }
 anyhow = "1.0.104"
 rtrb = "0.3.4"
 ratatui = "0.30.2"

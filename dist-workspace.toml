@@ -28,11 +28,14 @@ github-custom-job-permissions = { "release-sbom" = { contents = "read" }, "relea
 # scripts/dist-fixup.sh.
 allow-dirty = ["ci"]
 
+[dist.github-custom-runners]
+x86_64-unknown-linux-gnu = "ubuntu-24.04"
+
 [dist.dependencies.apt]
 cmake = "*"
 clang = "*"
 libclang-dev = "*"
-libpipewire-0.3-dev = "*"
+"libpipewire-0.3-dev" = "*"
 pkg-config = "*"
 libvulkan-dev = "*"
 glslc = "*"

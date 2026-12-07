@@ -7,14 +7,14 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.2"
+version = "0.3.3"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/kerryhatcher/meetrs"
 rust-version = "1.98"
 
 [workspace.dependencies]
-meetrs-core = { path = "crates/meetrs-core", version = "0.3.2" }
+meetrs-core = { path = "crates/meetrs-core", version = "0.3.3" }
 anyhow = "1.0.104"
 rtrb = "0.3.4"
 ratatui = "0.30.2"
@@ -40,6 +40,11 @@ tempfile = "3.27.0"
 # An unwind across the Core Audio IOProc FFI boundary is not sound. The callback
 # catches panics itself, but abort is the backstop. See docs/research/rust-audio-macos.md
 panic = "abort"
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"
 
 [workspace.lints.rust]
 # deny, not forbid: the Core Audio, PipeWire, TCC and flock FFI need unsafe.

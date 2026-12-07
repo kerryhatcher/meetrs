@@ -380,6 +380,30 @@ fn session_for<'a>(current: &'a mut Option<SessionState>, job: &Job) -> &'a mut 
     })
 }
 
+/// Loads the whisper model, preferring GPU acceleration when compiled in and
+/// falling back to CPU if GPU initialization fails.
+fn load_context(model: &Path) -> Result<(WhisperContext, Option<String>)> {
+    let params = WhisperContextParameters::default();
+    let use_gpu = params.use_gpu;
+    match WhisperContext::new_with_params(model, params) {
+        Ok(ctx) => Ok((ctx, None)),
+        Err(gpu_err) if use_gpu => {
+            let mut cpu_params = WhisperContextParameters::default();
+            cpu_params.use_gpu(false);
+            let ctx = WhisperContext::new_with_params(model, cpu_params).with_context(|| {
+                format!("loading whisper model on CPU after GPU failure ({gpu_err})")
+            })?;
+            Ok((
+                ctx,
+                Some(format!(
+                    "GPU transcription unavailable ({gpu_err}); falling back to CPU"
+                )),
+            ))
+        }
+        Err(err) => Err(err).context("loading whisper model"),
+    }
+}
+
 #[expect(
     clippy::too_many_lines,
     clippy::needless_pass_by_value,
@@ -410,8 +434,10 @@ pub fn run(rx: Receiver<Job>, model: PathBuf, tx: Sender<Status>) -> Result<()> 
     // capitalizes sentence starts and would otherwise hide a leading typo.
     let spell = SpellChecker::new();
 
-    let ctx = WhisperContext::new_with_params(&model, WhisperContextParameters::default())
-        .context("loading whisper model")?;
+    let (ctx, gpu_warning) = load_context(&model)?;
+    if let Some(msg) = gpu_warning {
+        let _ = tx.send(Status::Warning(msg));
+    }
 
     // Once per session, not per chunk: MEETRS_MODEL is a real escape hatch and
     // pointing it at a non-tdrz model must degrade to unlabelled turns rather

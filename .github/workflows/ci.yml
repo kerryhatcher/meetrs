@@ -33,9 +33,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # --all-features would add cuda, which needs the CUDA SDK.
+          # --all-features would add cuda, which needs the CUDA SDK. Default
+          # features enable Vulkan on Linux and Metal on macOS.
           - os: ubuntu-latest
-            features: --features vulkan
+            features: ""
           # macOS-only code (Core Audio, TCC) is linted only here.
           - os: macos-latest
             features: ""
@@ -91,9 +92,6 @@ jobs:
         with:
           tool: cargo-nextest
       - run: cargo nextest run --workspace --locked
-      - name: cargo nextest run --features vulkan (linux)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --workspace --locked --features vulkan
       - run: cargo test --workspace --doc --locked
 
   msrv:
@@ -114,7 +112,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: msrv
-      - run: cargo test --workspace --locked --features vulkan
+      - run: cargo test --workspace --locked
 
   vet:
     name: cargo vet (supply-chain audits)

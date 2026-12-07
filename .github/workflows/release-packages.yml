@@ -1,0 +1,70 @@
+name: release-packages
+
+# Called by release.yml (dist) as a global-artifacts job to build Linux
+# packages (.rpm, .deb, .AppImage, .flatpak) with Vulkan support and upload
+# them as a workflow artifact for dist's `host` job to attest and publish.
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  linux-packages:
+    name: Linux packages (rpm, deb, AppImage, flatpak)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      CARGO_TERM_COLOR: always
+      MEETRS_BUNDLE_CUDA: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake clang libclang-dev libpipewire-0.3-dev pkg-config \
+            libvulkan-dev glslc rpm flatpak
+      - name: Install appimagetool
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl --proto '=https' --tlsv1.2 -LsSf \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage \
+            -o "$HOME/.local/bin/appimagetool"
+          chmod +x "$HOME/.local/bin/appimagetool"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install Flatpak runtime
+        run: |
+          flatpak remote-add --user --if-not-exists flathub \
+            https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//25.08
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-packages
+      - name: Build RPM, DEB, AppImage, and Flatpak
+        run: |
+          ./packaging/linux/build-rpm.sh
+          ./packaging/linux/build-deb.sh
+          ./packaging/linux/build-appimage.sh
+          ./packaging/linux/build-flatpak.sh
+      - name: Checksums
+        working-directory: target/packages
+        run: sha256sum ./*.rpm ./*.deb ./*.AppImage ./*.flatpak > PACKAGES-SHA256SUMS
+      - name: Upload Linux packages for host job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: artifacts-linux-packages
+          path: |
+            target/packages/*.rpm
+            target/packages/*.deb
+            target/packages/*.AppImage
+            target/packages/*.flatpak
+            target/packages/PACKAGES-SHA256SUMS

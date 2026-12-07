@@ -12,8 +12,7 @@ semver_check = false            # meetrs is an application: no public API to che
 name = "meetrs"
 changelog_update = true
 changelog_path = "CHANGELOG.md"
-git_release_enable = true       # Create a GitHub release when the job publishes the tag.
-git_release_draft = true        # dist uploads the binaries and SBOM, then publishes it.
+git_release_enable = false      # Tag-triggered dist (release.yml) creates the GitHub release.
 git_tag_name = "v{{ version }}"
 
 [[package]]

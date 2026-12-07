@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=meetrs
+Comment=Meeting recorder with local Whisper transcription
+Exec=meetrs-gui
+Icon=com.kerryhatcher.meetrs
+Terminal=false
+Categories=AudioVideo;Audio;Recorder;
+Keywords=audio;meeting;transcription;whisper;recorder;
+StartupNotify=true

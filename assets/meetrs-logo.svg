@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1b2436"/>
+      <stop offset="100%" stop-color="#0f141e"/>
+    </linearGradient>
+    <linearGradient id="mic" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ff6b63"/>
+      <stop offset="100%" stop-color="#d63a49"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5eead4"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded app badge -->
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#bg)" stroke="#2b384e" stroke-width="4"/>
+
+  <!-- Left waveform bars (mic / local audio) -->
+  <rect x="34" y="102" width="12" height="52" rx="6" fill="url(#wave)" opacity="0.75"/>
+  <rect x="54" y="80" width="12" height="96" rx="6" fill="url(#wave)"/>
+
+  <!-- Right waveform bars (system audio) -->
+  <rect x="190" y="80" width="12" height="96" rx="6" fill="url(#wave)"/>
+  <rect x="210" y="102" width="12" height="52" rx="6" fill="url(#wave)" opacity="0.75"/>
+
+  <!-- Microphone capsule -->
+  <rect x="98" y="48" width="60" height="96" rx="30" fill="url(#mic)"/>
+  <line x1="114" y1="74" x2="142" y2="74" stroke="#ffd6d3" stroke-width="5" stroke-linecap="round" opacity="0.65"/>
+  <line x1="114" y1="92" x2="142" y2="92" stroke="#ffd6d3" stroke-width="5" stroke-linecap="round" opacity="0.65"/>
+  <line x1="114" y1="110" x2="142" y2="110" stroke="#ffd6d3" stroke-width="5" stroke-linecap="round" opacity="0.65"/>
+
+  <!-- Cradle, stem, and base -->
+  <path d="M80 118a48 48 0 0 0 96 0" fill="none" stroke="#e6edf3" stroke-width="11" stroke-linecap="round"/>
+  <line x1="128" y1="166" x2="128" y2="200" stroke="#e6edf3" stroke-width="11" stroke-linecap="round"/>
+  <line x1="96" y1="202" width="64" x2="160" y2="202" stroke="#e6edf3" stroke-width="11" stroke-linecap="round"/>
+</svg>

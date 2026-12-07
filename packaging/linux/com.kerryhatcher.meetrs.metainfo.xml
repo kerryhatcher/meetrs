@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.kerryhatcher.meetrs</id>
+  <name>meetrs</name>
+  <summary>Meeting recorder with local Whisper transcription</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <description>
+    <p>
+      meetrs captures microphone and system audio into synchronized chunks split
+      on natural pauses and transcribes each chunk locally using whisper.cpp.
+    </p>
+  </description>
+  <launchable type="desktop-id">com.kerryhatcher.meetrs.desktop</launchable>
+  <url type="homepage">https://github.com/kerryhatcher/meetrs</url>
+  <provides>
+    <binary>meetrs</binary>
+    <binary>meetrs-gui</binary>
+  </provides>
+</component>

@@ -76,6 +76,10 @@ objc2-core-foundation = "0.3.2"
 objc2-foundation = "0.3.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Vulkan GPU backend for whisper.cpp (NVIDIA, AMD, Intel). Cargo unifies this
+# with the base whisper-rs entry above, so Linux builds get Vulkan by default
+# (matching Metal on macOS). Needs libvulkan-dev and glslc at build time.
+whisper-rs = { version = "0.16.0", features = ["vulkan"] }
 # PipeWire capture backend (src/capture/linux.rs). Needs libpipewire-0.3 headers
 # and libclang at build time, since pipewire-sys runs bindgen. The v0_3_44
 # feature exposes the target.object key used to bind streams to the defaults.

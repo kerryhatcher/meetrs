@@ -1,9 +1,8 @@
 name: release-sbom
 
 # Called by release.yml (dist) as a global-artifacts job, so dist's `host` job
-# waits for it before it publishes the draft release. Everything happens in one
-# job, in order: generate, checksum, attest, upload. dist checksums and attests
-# its own archives and installers; this job covers only the SBOM files.
+# downloads the generated SBOM artifact, attests it, and uploads it to the
+# GitHub Release.
 on:
   workflow_call:
     inputs:
@@ -16,12 +15,10 @@ permissions:
 
 jobs:
   sbom:
-    name: SBOM, checksum and attestation
+    name: SBOM and checksums
     runs-on: ubuntu-latest
     permissions:
-      contents: write # upload to the draft release
-      id-token: write # sign the attestation
-      attestations: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,13 +40,10 @@ jobs:
       - name: Checksums
         working-directory: sbom
         run: sha256sum ./*.cdx.json > SBOM-SHA256SUMS
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      - name: Upload SBOM artifact for host job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          subject-path: sbom/*.cdx.json
-      - name: Upload to the draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PLAN: ${{ inputs.plan }}
-        run: |
-          tag=$(jq -r '.announcement_tag' <<< "$PLAN")
-          gh release upload "$tag" sbom/*.cdx.json sbom/SBOM-SHA256SUMS --clobber
+          name: artifacts-sbom
+          path: |
+            sbom/*.cdx.json
+            sbom/SBOM-SHA256SUMS

@@ -17,6 +17,11 @@ include = [
 [lints]
 workspace = true
 
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }{ archive-suffix }"
+bin-dir = "{ name }-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "txz"
+
 [[bin]]
 name = "meetrs"
 path = "src/main.rs"

@@ -17,18 +17,29 @@ installed_exe := installed + "/Contents/MacOS/meetrs"
 default:
     @just --list
 
-# GPU backend compiled into the binary: MEETRS_FEATURES=vulkan, =cuda, or unset for CPU.
-gpu_features := env("MEETRS_FEATURES", "")
+# GPU backend compiled into the binary: MEETRS_FEATURES=cuda, ="" for default
+# (Vulkan on Linux, Metal on macOS). When MEETRS_FEATURES is unset on Linux,
+# auto-detect NVIDIA CUDA so local builds include both Vulkan and CUDA.
+gpu_features := if env("MEETRS_FEATURES", "__unset__") != "__unset__" {
+    env("MEETRS_FEATURES", "")
+} else if os() == "linux" {
+    `if command -v nvcc >/dev/null 2>&1 || [ -x /usr/local/cuda/bin/nvcc ]; then echo "cuda"; else echo ""; fi`
+} else {
+    ""
+}
 
 # build the release binary; skipped when nothing changed and the GPU features match
 build:
     #!/usr/bin/env bash
     set -euo pipefail
+    if [ -x /usr/local/cuda/bin/nvcc ] && ! command -v nvcc >/dev/null 2>&1; then
+        export PATH="/usr/local/cuda/bin:$PATH"
+    fi
     stamp="{{bin}}.features"
     want="{{gpu_features}}"
     have=$(cat "$stamp" 2>/dev/null || true)
     if [ -x "{{bin}}" ] && [ "$have" = "$want" ] && [ -z "$(find crates Cargo.toml Cargo.lock -newer "{{bin}}" -print -quit)" ]; then
-        echo "up to date: {{bin}} (features: ${want:-cpu})"
+        echo "up to date: {{bin}} (features: ${want:-default})"
         exit 0
     fi
     args=()
@@ -92,7 +103,12 @@ run: build
 
 # build and launch the desktop app, meetrs-gui (same config and recordings as the TUI)
 gui:
-    cargo run --release --locked -p meetrs-gui {{ if gpu_features != "" { "--features " + gpu_features } else { "" } }}
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -x /usr/local/cuda/bin/nvcc ] && ! command -v nvcc >/dev/null 2>&1; then
+        export PATH="/usr/local/cuda/bin:$PATH"
+    fi
+    exec cargo run --release --locked -p meetrs-gui {{ if gpu_features != "" { "--features " + gpu_features } else { "" } }}
 
 # build, bundle if needed, and run headless calibration (sets MEETRS_SILENCE_RMS)
 [macos]
@@ -248,9 +264,9 @@ install: build
 signing-cert:
     ./scripts/signing-cert.sh
 
-# Features to check. `--all-features` would add `cuda`, which needs the CUDA
-# SDK, so the quality gate uses vulkan on Linux and the default (Metal) on macOS.
-check_features := if os() == "linux" { "--features vulkan" } else { "" }
+# Default features include Vulkan on Linux and Metal on macOS. `--all-features`
+# would add `cuda`, which needs the CUDA SDK.
+check_features := ""
 # MSRV from Cargo.toml, so the recipe and the manifest cannot drift.
 msrv_version := `sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml`
 
@@ -270,10 +286,9 @@ lint:
 doc:
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked {{check_features}}
 
-# run the tests with default features and with the GPU features, plus doctests
+# run the tests and doctests
 test:
     cargo nextest run --workspace --locked
-    {{ if check_features != "" { "cargo nextest run --workspace --locked " + check_features } else { "true" } }}
     cargo test --workspace --doc --locked
 
 # check Cargo.lock against RustSec advisories
@@ -345,3 +360,31 @@ dist-generate:
     trap 'sed -i "s/^#ALLOWDIRTY$/allow-dirty = [\"ci\"]/" dist-workspace.toml' EXIT
     dist generate
     ./scripts/dist-fixup.sh
+
+# build an x86_64 .rpm package under target/packages/ (bundles CUDA when nvcc is present)
+[linux]
+rpm:
+    ./packaging/linux/build-rpm.sh
+
+# build an amd64 .deb package under target/packages/ (bundles CUDA when nvcc is present)
+[linux]
+deb:
+    ./packaging/linux/build-deb.sh
+
+# build an x86_64 AppImage under target/packages/ (bundles CUDA when nvcc is present)
+[linux]
+appimage:
+    ./packaging/linux/build-appimage.sh
+
+# build an x86_64 .flatpak bundle under target/packages/ (bundles CUDA when nvcc is present)
+[linux]
+flatpak:
+    ./packaging/linux/build-flatpak.sh
+
+# build all Linux packages (rpm, deb, appimage, flatpak) under target/packages/
+[linux]
+packages: rpm deb appimage flatpak
+
+# regenerate PNG and RGBA icons from assets/meetrs-logo.svg
+icons:
+    ./packaging/linux/generate-icons.sh

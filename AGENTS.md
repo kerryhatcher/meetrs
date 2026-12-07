@@ -30,8 +30,9 @@ standards. Run `bessemer` to see the gaps.
 - Edition 2024. The toolchain is pinned in `rust-toolchain.toml`.
 - The MSRV is `rust-version` in `Cargo.toml`. Bump it only in its own PR
   (`chore: bump MSRV to X.Y`), together with the CI `msrv` job.
-- `--all-features` needs the CUDA SDK. The quality gate uses
-  `--features vulkan` on Linux.
+- Vulkan (`vulkan`) is enabled by default on Linux (and Metal on macOS).
+  `--features cuda` adds NVIDIA CUDA support (requires the CUDA SDK; `just`
+  auto-detects it locally).
 
 ## Commits and releases
 

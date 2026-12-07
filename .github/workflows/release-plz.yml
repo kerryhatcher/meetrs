@@ -79,7 +79,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            cmake clang libclang-dev libpipewire-0.3-dev pkg-config
+            cmake clang libclang-dev libpipewire-0.3-dev pkg-config libvulkan-dev glslc
       - run: rustup toolchain install
       # A tag pushed with the default GITHUB_TOKEN does not start release.yml,
       # so publishing the binaries needs the App token.

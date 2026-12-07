@@ -42,6 +42,8 @@ const PEAK_HOLD: Duration = Duration::from_millis(1500);
 /// Bounds on the on-screen history. The files on disk are the full record.
 const TRANSCRIPT_HISTORY: usize = 500;
 const LOG_HISTORY: usize = 200;
+/// Embedded 64x64 RGBA window icon generated from `assets/meetrs-logo.svg`.
+const ICON_RGBA: &[u8] = include_bytes!("../assets/icon-64.rgba");
 
 fn main() -> anyhow::Result<()> {
     run()
@@ -63,6 +65,7 @@ fn run() -> anyhow::Result<()> {
         .window(window::Settings {
             size: iced::Size::new(960.0, 720.0),
             min_size: Some(iced::Size::new(640.0, 480.0)),
+            icon: window::icon::from_rgba(ICON_RGBA.to_vec(), 64, 64).ok(),
             // A close during a recording must stop it first; see CloseRequested.
             exit_on_close_request: false,
             ..window::Settings::default()

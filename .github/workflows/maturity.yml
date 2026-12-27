@@ -24,7 +24,7 @@ jobs:
       - run: rustup toolchain install
       - run: cargo install --locked bessemer@0.1.0
       - run: bessemer --format sarif -o bessemer.sarif -o bessemer.md
-      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         if: always() && github.event_name != 'merge_group' # the PR run already uploaded it
         with:
           sarif_file: bessemer.sarif
